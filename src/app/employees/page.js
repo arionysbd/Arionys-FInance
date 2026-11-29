@@ -36,6 +36,7 @@ export default function CompanyMembers() {
     joiningDate: today(),
     salary: '',
     loanLimit: '',
+    receiveTransactionEmails: false,
   });
   const [formData, setFormData] = useState(emptyEmployeeForm);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -131,22 +132,29 @@ export default function CompanyMembers() {
 
   const openAccess = (member) => {
     setAccessError('');
-    setAccessEditor({ member, permissions: member.permissions || [] });
+    setAccessEditor({ 
+      member, 
+      permissions: member.permissions || [],
+      receiveTransactionEmails: Boolean(member.receiveTransactionEmails)
+    });
     setOpenActionMenu(null);
   };
 
   const saveAccess = async () => {
     if (!accessEditor) return;
-    const { member, permissions } = accessEditor;
+    const { member, permissions, receiveTransactionEmails } = accessEditor;
     setSavingAccess(true);
     setAccessError('');
     try {
       const payload = member.isUser
-        ? { userId: member._id, permissions }
-        : { employeeId: member.employeeDocId, permissions };
+        ? { userId: member._id, permissions, receiveTransactionEmails }
+        : { employeeId: member.employeeDocId, permissions, receiveTransactionEmails };
       const { data } = await axios.patch('/api/members', payload);
       const saved = data.data?.permissions || permissions;
-      setUsers(users.map(u => u._id === member._id ? { ...u, permissions: saved } : u));
+      const savedEmails = data.data?.receiveTransactionEmails !== undefined 
+        ? data.data.receiveTransactionEmails 
+        : receiveTransactionEmails;
+      setUsers(users.map(u => u._id === member._id ? { ...u, permissions: saved, receiveTransactionEmails: savedEmails } : u));
       setAccessEditor(null);
     } catch (err) {
       setAccessError(err.response?.data?.message || 'Could not update access');
@@ -305,12 +313,13 @@ export default function CompanyMembers() {
                             type="button"
                             className="access-cell"
                             onClick={() => openAccess(u)}
-                                                        title={accessSummary(u.permissions)}
+                            title={`${accessSummary(u.permissions)}${u.receiveTransactionEmails ? ' • Transaction Emails: Enabled' : ''}`}
                           >
                             <span className="access-count">{u.permissions?.length || 0}</span>
                             <span>pages</span>
+                            {u.receiveTransactionEmails && <Mail size={12} className="text-primary" title="Receives transaction emails" />}
                             {canEditAccess && canManage(u) && <Pencil size={12} className="access-edit" />}
-                            </button>
+                          </button>
                         </td>
                         )}
                         <td>
@@ -477,12 +486,13 @@ export default function CompanyMembers() {
                                   type="button"
                                   className="access-cell"
                                   onClick={() => openAccess(u)}
-                                                                    title={accessSummary(u.permissions)}
+                                  title={`${accessSummary(u.permissions)}${u.receiveTransactionEmails ? ' • Transaction Emails: Enabled' : ''}`}
                                 >
                                   <span className="access-count">{u.permissions?.length || 0}</span>
                                   <span>pages</span>
+                                  {u.receiveTransactionEmails && <Mail size={12} className="text-primary" title="Receives transaction emails" />}
                                   {canEditAccess && canManage(u) && <Pencil size={12} className="access-edit" />}
-                            </button>
+                                </button>
                               </div>
                               )}
 
@@ -513,12 +523,13 @@ export default function CompanyMembers() {
                                   type="button"
                                   className="access-cell"
                                   onClick={() => openAccess(u)}
-                                                                    title={accessSummary(u.permissions)}
+                                  title={`${accessSummary(u.permissions)}${u.receiveTransactionEmails ? ' • Transaction Emails: Enabled' : ''}`}
                                 >
                                   <span className="access-count">{u.permissions?.length || 0}</span>
                                   <span>access</span>
+                                  {u.receiveTransactionEmails && <Mail size={12} className="text-primary" title="Receives transaction emails" />}
                                   {canEditAccess && canManage(u) && <Pencil size={12} className="access-edit" />}
-                            </button>
+                                </button>
                               </div>
                               )}
                               <div className="m-foot-row">
@@ -565,6 +576,32 @@ export default function CompanyMembers() {
                   onChange={(keys) => setAccessEditor(prev => ({ ...prev, permissions: keys }))}
                   disabled={!(canEditAccess && canManage(accessEditor.member))}
                 />
+
+                <div className="access-notifications-box">
+                  <div className="access-notifications-header">
+                    <Mail size={16} className="notif-icon" />
+                    <div>
+                      <h4 className="notif-title">Transaction Email Notifications</h4>
+                      <p className="notif-desc">Select whether this person will receive emails for recorded and approved transactions</p>
+                    </div>
+                  </div>
+                  <label className={`notif-toggle-row ${accessEditor.receiveTransactionEmails ? 'active' : ''} ${!(canEditAccess && canManage(accessEditor.member)) ? 'disabled' : ''}`}>
+                    <div className="notif-toggle-info">
+                      <span className="notif-toggle-label">Receive Transaction Emails</span>
+                      <span className="notif-toggle-sub">
+                        Send automated email alerts when new transactions are submitted for approval and when transactions are approved.
+                      </span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      aria-checked={Boolean(accessEditor.receiveTransactionEmails)}
+                      checked={Boolean(accessEditor.receiveTransactionEmails)}
+                      disabled={!(canEditAccess && canManage(accessEditor.member))}
+                      onChange={(e) => setAccessEditor(prev => ({ ...prev, receiveTransactionEmails: e.target.checked }))}
+                    />
+                  </label>
+                </div>
               </div>
               <div className="modal-footer">
                 {canEditAccess && canManage(accessEditor.member) ? (
@@ -669,6 +706,21 @@ export default function CompanyMembers() {
                   </div>
                 </div>
 
+                <div className="modal-email-toggle-field">
+                  <label className="checkbox-toggle-label">
+                    <input
+                      type="checkbox"
+                      name="receiveTransactionEmails"
+                      checked={Boolean(formData.receiveTransactionEmails)}
+                      onChange={(e) => setFormData(prev => ({ ...prev, receiveTransactionEmails: e.target.checked }))}
+                    />
+                    <div className="checkbox-toggle-text">
+                      <span className="checkbox-toggle-title">Receive Transaction Emails</span>
+                      <span className="checkbox-toggle-desc">Send automated email notifications when transactions are recorded or approved.</span>
+                    </div>
+                  </label>
+                </div>
+
                 <div className="access-note">
                   <ShieldCheck size={16} />
                   <p>
@@ -700,6 +752,101 @@ export default function CompanyMembers() {
           .modal-card.access-modal { max-width: 1040px; width: 100%; display: flex; flex-direction: column; overflow: hidden; }
           .access-modal .modal-body { flex: 1; min-height: 0; overflow-y: auto; padding: 1.25rem 1.5rem; }
           .access-modal .modal-header p strong { color: #0f172a; font-weight: 700; }
+          .access-notifications-box {
+            margin-top: 1.5rem;
+            padding: 1.25rem;
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+          }
+          .access-notifications-header {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            margin-bottom: 1rem;
+          }
+          .access-notifications-header :global(.notif-icon) {
+            color: #2563eb;
+            flex-shrink: 0;
+          }
+          .notif-title {
+            font-size: 0.9rem;
+            font-weight: 700;
+            color: #0f172a;
+            margin: 0;
+          }
+          .notif-desc {
+            font-size: 0.8rem;
+            color: #64748b;
+            margin: 0.15rem 0 0 0;
+          }
+          .notif-toggle-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0.85rem 1rem;
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: all 0.2s;
+          }
+          .notif-toggle-row.active {
+            border-color: #2563eb;
+            background: #f0f7ff;
+          }
+          .notif-toggle-row.disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+          }
+          .notif-toggle-info {
+            display: flex;
+            flex-direction: column;
+            gap: 0.2rem;
+            padding-right: 1rem;
+          }
+          .notif-toggle-label {
+            font-size: 0.875rem;
+            font-weight: 700;
+            color: #0f172a;
+          }
+          .notif-toggle-sub {
+            font-size: 0.75rem;
+            color: #64748b;
+            line-height: 1.4;
+          }
+          .modal-email-toggle-field {
+            margin: 1.25rem 0;
+            padding: 0.85rem 1rem;
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 6px;
+          }
+          .checkbox-toggle-label {
+            display: flex;
+            align-items: flex-start;
+            gap: 0.75rem;
+            cursor: pointer;
+          }
+          .checkbox-toggle-label input[type="checkbox"] {
+            margin-top: 0.2rem;
+            width: 16px;
+            height: 16px;
+            accent-color: #2563eb;
+            cursor: pointer;
+          }
+          .checkbox-toggle-title {
+            display: block;
+            font-size: 0.85rem;
+            font-weight: 700;
+            color: #0f172a;
+          }
+          .checkbox-toggle-desc {
+            display: block;
+            font-size: 0.75rem;
+            color: #64748b;
+            margin-top: 0.15rem;
+          }
           .access-note { display: flex; align-items: flex-start; gap: 0.625rem; margin-top: 1.5rem; padding: 0.75rem 1rem; border: 1px solid #e0e7ff; border-radius: 6px; background: #f5f7ff; color: #4338ca; }
           .access-note p { margin: 0; font-size: 0.8125rem; line-height: 1.5; color: #475569; }
           .access-note strong { color: #0f172a; font-weight: 600; }

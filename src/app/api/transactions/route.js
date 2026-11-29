@@ -7,7 +7,7 @@ import Account from '@/models/Account';
 import AuditLog from '@/models/AuditLog';
 import { queueEmail } from '@/lib/mail';
 import { getAuthUser, unauthorized, forbidden } from '@/lib/auth';
-import { hasPermission, canPickTransactionAccount } from '@/lib/permissions';
+import { hasPermission, canPickTransactionAccount, isOwner } from '@/lib/permissions';
 import { typeLabel } from '@/lib/transactionTypes';
 
 export async function GET(req) {
@@ -21,6 +21,9 @@ export async function GET(req) {
     const { searchParams } = new URL(req.url);
     const statusParam = searchParams.get('status') || 'approved';
     const type = searchParams.get('type');
+    const search = searchParams.get('search');
+    const isAll = searchParams.get('all') === 'true';
+
     // Always scope to the caller's own company — never trust a client companyId
     const companyId = authUser.companyId;
     const page = parseInt(searchParams.get('page')) || 1;
@@ -30,32 +33,90 @@ export async function GET(req) {
     let query = {};
     if (companyId) query.companyId = companyId;
 
-    // Support comma separated status: status=approved,rejected
-    if (statusParam.includes(',')) {
+    // Support comma separated status: status=approved,rejected or status=all
+    if (statusParam === 'all') {
+      // no status filter
+    } else if (statusParam.includes(',')) {
       query.status = { $in: statusParam.split(',') };
     } else {
       query.status = statusParam;
     }
     
-    if (type) query.type = type;
+    if (type && type !== 'all') query.type = type;
+
     // Optional: only transactions that touch one account (as source or destination)
     const accountFilter = searchParams.get('account');
+    let accountConditions = [];
     if (accountFilter && mongoose.isValidObjectId(accountFilter)) {
-      query.$or = [{ account: accountFilter }, { toAccount: accountFilter }];
+      accountConditions = [{ account: accountFilter }, { toAccount: accountFilter }];
     }
 
-    const transactions = await Transaction.find(query)
+    let searchConditions = [];
+    if (search && search.trim()) {
+      const safeSearch = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+      const matchedUsers = await User.find({
+        companyId,
+        name: { $regex: safeSearch, $options: 'i' }
+      }).select('_id').lean();
+      const userIds = matchedUsers.map(u => u._id);
+
+      const matchedAccounts = await Account.find({
+        companyId,
+        bankName: { $regex: safeSearch, $options: 'i' }
+      }).select('_id').lean();
+      const accountIds = matchedAccounts.map(a => a._id);
+
+      searchConditions = [
+        { description: { $regex: safeSearch, $options: 'i' } },
+        { performedBy: { $regex: safeSearch, $options: 'i' } },
+      ];
+
+      if (userIds.length > 0) {
+        searchConditions.push({ createdBy: { $in: userIds } });
+        searchConditions.push({ approvedBy: { $in: userIds } });
+      }
+
+      if (accountIds.length > 0) {
+        searchConditions.push({ account: { $in: accountIds } });
+        searchConditions.push({ toAccount: { $in: accountIds } });
+      }
+
+      const num = Number(search.trim().replace(/,/g, ''));
+      if (!isNaN(num) && num > 0) {
+        searchConditions.push({ amount: num });
+      }
+
+      const lower = search.trim().toLowerCase();
+      if (['revenue', 'inflow'].includes(lower)) searchConditions.push({ type: 'revenue' });
+      if (['expense', 'outflow'].includes(lower)) searchConditions.push({ type: 'expense' });
+      if (['investment'].includes(lower)) searchConditions.push({ type: 'investment' });
+      if (['transfer'].includes(lower)) searchConditions.push({ type: 'transfer' });
+    }
+
+    if (accountConditions.length > 0 && searchConditions.length > 0) {
+      query.$and = [{ $or: accountConditions }, { $or: searchConditions }];
+    } else if (accountConditions.length > 0) {
+      query.$or = accountConditions;
+    } else if (searchConditions.length > 0) {
+      query.$or = searchConditions;
+    }
+
+    let queryChain = Transaction.find(query)
       .populate('createdBy', 'name')
       .populate('approvedBy', 'name')
       .populate('account', 'bankName')
       .populate('toAccount', 'bankName')
-      .sort({ date: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean();
+      .sort({ date: -1 });
+
+    if (!isAll) {
+      queryChain = queryChain.skip(skip).limit(limit);
+    }
+
+    const transactions = await queryChain.lean();
     
     const total = await Transaction.countDocuments(query);
-    const hasMore = total > skip + transactions.length;
+    const hasMore = isAll ? false : (total > skip + transactions.length);
 
     return NextResponse.json({ success: true, data: transactions, hasMore, total });
   } catch (error) {
@@ -145,16 +206,19 @@ export async function POST(req) {
       userAgent: req.headers.get('user-agent') || ''
     });
 
-    // Notify CFOs
+    // Notify users who have transaction emails enabled
     try {
-      // Everyone who can approve transactions
       const companyUsers = await User.find({ companyId, isActive: true });
-      const cfos = companyUsers.filter(u => hasPermission(u, 'pending_approvals') && String(u._id) !== String(userId));
+      const recipients = companyUsers.filter(u => {
+        if (String(u._id) === String(userId)) return false;
+        if (isOwner(u)) return u.receiveTransactionEmails !== false;
+        return u.receiveTransactionEmails === true;
+      });
       const creator = await User.findById(userId);
       
-      for (const cfo of cfos) {
+      for (const recipient of recipients) {
         queueEmail({
-          to: cfo.email,
+          to: recipient.email,
           subject: 'Action Required: New Transaction Pending Approval',
           text: `A new ${typeLabel(type)} of BDT ${amount} was recorded by ${creator.name}. Description: ${description}`,
           html: `

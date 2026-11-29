@@ -6,7 +6,7 @@ import User from '@/models/User';
 import AuditLog from '@/models/AuditLog';
 import { queueEmail } from '@/lib/mail';
 import { getAuthUser, unauthorized } from '@/lib/auth';
-import { hasPermission } from '@/lib/permissions';
+import { hasPermission, isOwner } from '@/lib/permissions';
 
 export async function POST(req) {
   try {
@@ -73,12 +73,15 @@ export async function POST(req) {
       userAgent: req.headers.get('user-agent') || ''
     });
 
-    // Notify Admin and CEO upon approval
+    // Notify users who have transaction emails enabled
     if (status === 'approved') {
       try {
-        // Everyone else who can approve transactions
         const companyUsers = await User.find({ companyId: transaction.companyId, isActive: true });
-        const notifiables = companyUsers.filter(u => hasPermission(u, 'pending_approvals') && String(u._id) !== String(userId));
+        const notifiables = companyUsers.filter(u => {
+          if (String(u._id) === String(userId)) return false;
+          if (isOwner(u)) return u.receiveTransactionEmails !== false;
+          return u.receiveTransactionEmails === true;
+        });
         for (const notifiable of notifiables) {
           queueEmail({
             to: notifiable.email,

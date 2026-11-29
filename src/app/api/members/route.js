@@ -50,6 +50,7 @@ export async function GET(req) {
         loanLimit: emp?.loanLimit || 0,
         joiningDate: emp?.joiningDate || null,
         profilePhoto: emp?.profilePhoto || '',
+        receiveTransactionEmails: Boolean(u.receiveTransactionEmails),
         permissions: showAccess ? getUserPermissions(u) : undefined,
       });
       handledEmails.add(u.email.toLowerCase());
@@ -72,6 +73,7 @@ export async function GET(req) {
           loanLimit: emp.loanLimit || 0,
           joiningDate: emp.joiningDate || null,
           profilePhoto: emp.profilePhoto || '',
+          receiveTransactionEmails: Boolean(pendingInvites.find(i => i.email === emp.email.toLowerCase())?.receiveTransactionEmails),
           permissions: showAccess
             ? sanitizePermissions(pendingInvites.find(i => i.email === emp.email.toLowerCase())?.permissions || DEFAULT_PERMISSIONS)
             : undefined,
@@ -108,17 +110,17 @@ export async function PATCH(req) {
     if (!hasPermission(actor, 'manage_employees')) return forbidden('You do not have access to manage employees.');
 
     const body = await req.json();
-    const { userId, employeeId, isActive } = body;
+    const { userId, employeeId, isActive, receiveTransactionEmails } = body;
     const permissions = body.permissions !== undefined ? sanitizePermissions(body.permissions) : undefined;
 
     // Page access can only be changed from the company admin (owner) account
-    if (permissions && !isOwner(actor)) {
-      return forbidden('Only the company admin account can change page access.');
+    if ((permissions !== undefined || receiveTransactionEmails !== undefined) && !isOwner(actor)) {
+      return forbidden('Only the company admin account can change page access and notifications.');
     }
 
     // Pending invite: update the access the person will get when they accept
     if (!userId && employeeId) {
-      if (!permissions) {
+      if (permissions === undefined && receiveTransactionEmails === undefined) {
         return NextResponse.json({ success: false, message: 'Nothing to update.' }, { status: 400 });
       }
       const Employee = (await import('@/models/Employee')).default;
@@ -127,7 +129,11 @@ export async function PATCH(req) {
       if (!employee) {
         return NextResponse.json({ success: false, message: 'Employee not found' }, { status: 404 });
       }
-      await Invite.updateMany({ email: employee.email, companyId: actor.companyId, usedAt: null }, { $set: { permissions } });
+      const updateFields = {};
+      if (permissions !== undefined) updateFields.permissions = permissions;
+      if (receiveTransactionEmails !== undefined) updateFields.receiveTransactionEmails = Boolean(receiveTransactionEmails);
+
+      await Invite.updateMany({ email: employee.email, companyId: actor.companyId, usedAt: null }, { $set: updateFields });
 
       await AuditLog.create({
         companyId: actor.companyId,
@@ -137,12 +143,18 @@ export async function PATCH(req) {
         entity: 'employee',
         entityId: employee._id,
         entityLabel: `Updated invite access for ${employee.fullName} (${employee.email})`,
-        newValue: { permissions },
+        newValue: updateFields,
         ipAddress: req.headers.get('x-forwarded-for') || req.ip || '',
         userAgent: req.headers.get('user-agent') || ''
       });
 
-      return NextResponse.json({ success: true, data: { permissions } });
+      return NextResponse.json({
+        success: true,
+        data: {
+          permissions,
+          receiveTransactionEmails: updateFields.receiveTransactionEmails
+        }
+      });
     }
 
     const target = await User.findById(userId);
@@ -153,11 +165,16 @@ export async function PATCH(req) {
     const manageError = checkCanManage(actor, target);
     if (manageError) return forbidden(manageError);
 
-    const oldValue = { permissions: getUserPermissions(target), isActive: target.isActive };
+    const oldValue = {
+      permissions: getUserPermissions(target),
+      isActive: target.isActive,
+      receiveTransactionEmails: Boolean(target.receiveTransactionEmails)
+    };
     const isBeingApproved = isActive === true && target.isActive === false;
 
     if (permissions) target.permissions = permissions;
     if (isActive !== undefined) target.isActive = isActive;
+    if (receiveTransactionEmails !== undefined) target.receiveTransactionEmails = Boolean(receiveTransactionEmails);
     await target.save();
     invalidateAuthUser(target._id);
 
@@ -165,12 +182,16 @@ export async function PATCH(req) {
       companyId: actor.companyId,
       userId: actor._id,
       actorName: actor.name,
-      action: permissions ? 'access_changed' : 'status_changed',
+      action: (permissions || receiveTransactionEmails !== undefined) ? 'access_changed' : 'status_changed',
       entity: 'user',
       entityId: target._id,
       entityLabel: `Updated ${target.name} (${target.email})`,
       oldValue,
-      newValue: { permissions: getUserPermissions(target), isActive: target.isActive },
+      newValue: {
+        permissions: getUserPermissions(target),
+        isActive: target.isActive,
+        receiveTransactionEmails: Boolean(target.receiveTransactionEmails)
+      },
       ipAddress: req.headers.get('x-forwarded-for') || req.ip || '',
       userAgent: req.headers.get('user-agent') || ''
     });
@@ -202,7 +223,12 @@ export async function PATCH(req) {
 
     return NextResponse.json({
       success: true,
-      data: { _id: target._id, isActive: target.isActive, permissions: getUserPermissions(target) },
+      data: {
+        _id: target._id,
+        isActive: target.isActive,
+        permissions: getUserPermissions(target),
+        receiveTransactionEmails: Boolean(target.receiveTransactionEmails)
+      },
     });
   } catch (error) {
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });

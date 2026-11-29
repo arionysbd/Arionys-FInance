@@ -27,6 +27,7 @@ export async function POST(req) {
     const email = body.email;
     // Only the company admin (owner) account chooses page access
     const permissions = isOwner(actor) ? sanitizePermissions(body.permissions ?? DEFAULT_PERMISSIONS) : DEFAULT_PERMISSIONS;
+    const receiveTransactionEmails = isOwner(actor) ? Boolean(body.receiveTransactionEmails) : false;
 
     if (!email) {
       return NextResponse.json({ success: false, message: 'Email is required.' }, { status: 400 });
@@ -53,6 +54,7 @@ export async function POST(req) {
       email: email.toLowerCase(),
       role: 'member',
       permissions,
+      receiveTransactionEmails,
       companyId: actor.companyId,
       invitedBy: actor._id,
       expiresAt,

@@ -14,12 +14,21 @@ export default function TransactionsPage() {
   const [loading, setLoading] = useState(true);
 
   const [filterType, setFilterType] = useState('');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [importing, setImporting] = useState(false);
   const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    const handler = setTimeout(() => {
+      setDebouncedSearch(searchTerm);
+    }, 300);
+    return () => clearTimeout(handler);
+  }, [searchTerm]);
 
   const fetchStats = async () => {
     try {
@@ -30,7 +39,7 @@ export default function TransactionsPage() {
     }
   };
 
-  const fetchTransactions = async (pageNumber = 1, append = false) => {
+  const fetchTransactions = async (pageNumber = 1, append = false, searchVal = debouncedSearch, filterVal = filterType) => {
     try {
       const params = { 
         companyId: user.companyId,
@@ -38,13 +47,17 @@ export default function TransactionsPage() {
         limit: 20
       };
       
-      if (filterType === 'rejected') {
+      if (filterVal === 'rejected') {
         params.status = 'rejected';
-      } else if (filterType) {
-        params.type = filterType;
+      } else if (filterVal) {
+        params.type = filterVal;
         params.status = 'approved';
       } else {
         params.status = 'approved';
+      }
+
+      if (searchVal && searchVal.trim()) {
+        params.search = searchVal.trim();
       }
 
       const txData = await getTransactions(params);
@@ -60,9 +73,9 @@ export default function TransactionsPage() {
     }
   };
 
-  const loadData = async () => {
+  const loadData = async (searchVal = debouncedSearch, filterVal = filterType) => {
     setLoading(true);
-    await Promise.all([fetchStats(), fetchTransactions(1, false)]);
+    await Promise.all([fetchStats(), fetchTransactions(1, false, searchVal, filterVal)]);
     setLoading(false);
   };
 
@@ -70,22 +83,22 @@ export default function TransactionsPage() {
     if (authLoading) return; // Wait for auth to finish initializing
     if (user?.companyId) {
       setPage(1);
-      loadData();
+      loadData(debouncedSearch, filterType);
     } else {
       // Auth is done but no user/companyId — stop loading skeleton
       setLoading(false);
     }
-  }, [user, filterType, authLoading]);
+  }, [user, filterType, debouncedSearch, authLoading]);
 
   const loadMore = useCallback(async () => {
     if (!loadingMore && hasMore) {
       setLoadingMore(true);
       const nextPage = page + 1;
       setPage(nextPage);
-      await fetchTransactions(nextPage, true);
+      await fetchTransactions(nextPage, true, debouncedSearch, filterType);
       setLoadingMore(false);
     }
-  }, [page, hasMore, loadingMore, user, filterType]);
+  }, [page, hasMore, loadingMore, user, filterType, debouncedSearch]);
 
   const handleExport = async () => {
     setExporting(true);
@@ -242,6 +255,8 @@ export default function TransactionsPage() {
             onUpdate={loadData} 
             filterType={filterType}
             setFilterType={setFilterType}
+            searchTerm={searchTerm}
+            setSearchTerm={setSearchTerm}
             hasMore={hasMore}
             loadingMore={loadingMore}
             onLoadMore={loadMore}

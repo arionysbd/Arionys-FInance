@@ -96,6 +96,7 @@ export async function POST(req) {
     const permissions = isOwner(authUser)
       ? sanitizePermissions(body.permissions ?? DEFAULT_PERMISSIONS)
       : DEFAULT_PERMISSIONS;
+    const receiveTransactionEmails = Boolean(body.receiveTransactionEmails);
 
     if (!fullName?.trim() || !email?.trim() || !phone?.trim() || !designation?.trim()) {
       return NextResponse.json({ success: false, message: 'Full name, email, phone number and designation are required.' }, { status: 400 });
@@ -109,6 +110,10 @@ export async function POST(req) {
     const crypto = await import('crypto');
 
     let existingUser = await User.findOne({ email: email.toLowerCase() });
+    if (existingUser && body.receiveTransactionEmails !== undefined && isOwner(authUser)) {
+      existingUser.receiveTransactionEmails = receiveTransactionEmails;
+      await existingUser.save();
+    }
     let employeeStatus = existingUser ? 'active' : 'inactive';
     let assignedUserId = existingUser ? existingUser._id : null;
 
@@ -135,7 +140,7 @@ export async function POST(req) {
       try {
         await Invite.deleteMany({ email: email.toLowerCase(), companyId });
         token = crypto.randomBytes(32).toString('hex');
-        await Invite.create({ token, email: email.toLowerCase(), role: 'member', permissions, companyId, invitedBy: authUser._id, expiresAt });
+        await Invite.create({ token, email: email.toLowerCase(), role: 'member', permissions, receiveTransactionEmails, companyId, invitedBy: authUser._id, expiresAt });
       } catch (inviteError) {
         await Employee.deleteOne({ _id: employee._id });
         throw inviteError;

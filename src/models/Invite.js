@@ -23,6 +23,10 @@ const inviteSchema = new mongoose.Schema({
     type: [String],
     default: undefined,
   },
+  receiveTransactionEmails: {
+    type: Boolean,
+    default: false,
+  },
   companyId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Company',

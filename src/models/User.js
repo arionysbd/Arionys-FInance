@@ -44,6 +44,10 @@ const userSchema = new mongoose.Schema({
     type: Boolean,
     default: true,
   },
+  receiveTransactionEmails: {
+    type: Boolean,
+    default: false,
+  },
   inviteToken: {
     type: String,
     default: null,

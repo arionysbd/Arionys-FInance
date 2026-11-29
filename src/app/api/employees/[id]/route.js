@@ -27,7 +27,7 @@ export async function GET(req, { params }) {
     const accountQuery = employee.userId
       ? { _id: employee.userId }
       : { email: employee.email, companyId: authUser.companyId };
-    const account = await User.findOne(accountQuery).select('role permissions isActive createdAt').lean();
+    const account = await User.findOne(accountQuery).select('role permissions isActive receiveTransactionEmails createdAt').lean();
 
     return NextResponse.json({
       success: true,
@@ -38,6 +38,7 @@ export async function GET(req, { params }) {
               isOwner: isOwner(account),
               // Page access is only shown to the company admin and employee managers
               permissions: canSeeAccess(authUser) ? getUserPermissions(account) : undefined,
+              receiveTransactionEmails: Boolean(account.receiveTransactionEmails),
               isActive: account.isActive,
               createdAt: account.createdAt,
             }

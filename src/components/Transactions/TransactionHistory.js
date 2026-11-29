@@ -1,11 +1,23 @@
 'use client';
 import { useState, useRef, useEffect } from 'react';
-import { Filter, CheckCircle, XCircle, Download, ChevronDown, Check, ArrowUpRight, TrendingDown, Wallet, ArrowRightLeft, Loader2 } from 'lucide-react';
+import { Search, X, Filter, CheckCircle, XCircle, Download, ChevronDown, Check, ArrowUpRight, TrendingDown, Wallet, ArrowRightLeft, Loader2 } from 'lucide-react';
 import { typeLabel } from '@/lib/transactionTypes';
+import { getTransactions } from '@/lib/api';
 
-export default function TransactionHistory({ transactions, onUpdate, filterType, setFilterType, hasMore, loadingMore, onLoadMore }) {
+export default function TransactionHistory({ 
+  transactions, 
+  onUpdate, 
+  filterType, 
+  setFilterType, 
+  searchTerm = '', 
+  setSearchTerm, 
+  hasMore, 
+  loadingMore, 
+  onLoadMore 
+}) {
   const [showDownloadMenu, setShowDownloadMenu] = useState(false);
   const [showFilterMenu, setShowFilterMenu] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const filterRef = useRef(null);
 
   // Close menus on click outside
@@ -22,145 +34,205 @@ export default function TransactionHistory({ transactions, onUpdate, filterType,
 
   const generatePDF = async (type) => {
     setShowDownloadMenu(false);
-    // The PDF library is only downloaded when a statement is requested
-    const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
-    const doc = new jsPDF({ orientation: 'portrait' });
-    const pageWidth = doc.internal.pageSize.getWidth();
+    setDownloading(true);
+    try {
+      const isRejected = type === 'rejected';
+      const isAll = type === 'all';
 
-    // 1. Header (Black & White compatible)
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(20);
-    doc.setTextColor(0, 0, 0); // Pure black
-    doc.text("Arionys Ltd.", 15, 20);
-    
-    doc.setFontSize(12);
-    doc.setTextColor(40); // Dark gray
-    const title = type === 'all' ? 'General Financial Statement' : `${type.charAt(0).toUpperCase() + type.slice(1)} Statement`;
-    doc.text(title, 15, 28);
-    
-    doc.setFontSize(8);
-    doc.setTextColor(80); // Medium gray
-    doc.text(`Generated on: ${new Date().toLocaleString()}`, 15, 36);
-    doc.text(`Report Scope: ${type.toUpperCase()}`, 15, 41);
+      // Always fetch the FULL history matching the requested type from the database
+      const params = {
+        all: true,
+        status: isRejected ? 'rejected' : 'approved',
+        type: isAll || isRejected ? undefined : type,
+      };
 
-    // 2. Table Data
-    let txToExport;
-    if (type === 'rejected') {
-      txToExport = transactions.filter(t => t.status === 'rejected');
-    } else if (type === 'all') {
-      txToExport = transactions.filter(t => t.status !== 'rejected');
-    } else {
-      txToExport = transactions.filter(t => t.type === type && t.status !== 'rejected');
-    }
+      const [txRes, { jsPDF }, { default: autoTable }] = await Promise.all([
+        getTransactions(params),
+        import('jspdf'),
+        import('jspdf-autotable')
+      ]);
 
-    const tableData = txToExport.map(tx => {
-      const accountInfo = tx.type === 'transfer' 
-        ? `From: ${tx.account?.bankName || 'Unknown'} -> To: ${tx.toAccount?.bankName || 'Unknown'}` 
-        : tx.account?.bankName || 'Unknown';
+      const txToExport = txRes.data || [];
+      if (txToExport.length === 0) {
+        alert('No transactions found to download.');
+        return;
+      }
 
-      return [
-        new Date(tx.date).toLocaleDateString(),
-        tx.description,
-        typeLabel(tx.type),
-        `BDT ${tx.amount.toLocaleString()}\n${accountInfo}`,
-        tx.performedBy || 'N/A',
-        tx.createdBy?.name || 'System',
-        tx.approvedBy?.name || '—'
-      ];
-    });
+      const doc = new jsPDF({ orientation: 'portrait' });
+      const pageWidth = doc.internal.pageSize.getWidth();
 
-    autoTable(doc, {
-      startY: 48,
-      head: [['Date', 'Description', 'Type', 'Amount', 'By', 'Rec.', 'Appr.']],
-      body: tableData,
-      headStyles: { 
-        fillColor: [0, 0, 0], // Pure black background
-        textColor: [255, 255, 255], // White text
-        fontStyle: 'bold',
-        fontSize: 7
-      },
-      alternateRowStyles: { fillColor: [245, 245, 245] }, // Very light gray
-      margin: { left: 15, right: 15 },
-      styles: { 
-        fontSize: 7, 
-        cellPadding: 2, 
-        overflow: 'linebreak',
-        textColor: [0, 0, 0], // Black text
-        lineColor: [200, 200, 200], // Light gray borders
-        lineWidth: 0.1
-      },
-      columnStyles: {
-        0: { cellWidth: 18 },   // Date
-        1: { cellWidth: 43 },   // Description (wide)
-        2: { cellWidth: 22 },   // Type
-        3: { cellWidth: 25 },   // Amount
-        4: { cellWidth: 24 },   // By (Performed By)
-        5: { cellWidth: 24 },   // Rec. (Recorded By)
-        6: { cellWidth: 24 },   // Appr. (Approved By)
-      },
-      willDrawCell: (data) => {
-        if (data.section === 'body' && data.column.index === 3) {
-          data.cell.text = []; // Prevent autoTable from drawing the default text
-        }
-      },
-      didDrawCell: (data) => {
-        if (data.section === 'body' && data.column.index === 3) {
-          const rawValue = data.row.raw[3] || '';
-          const lines = rawValue.split('\n');
-          const amountText = lines[0] || '';
-          const accText = lines[1] || '';
-          
-          const { x, y, styles, width } = data.cell;
-          
-          // Draw Amount (Bold, Black)
-          doc.setFont("helvetica", "bold");
-          doc.setFontSize(7);
-          doc.setTextColor(0, 0, 0);
-          doc.text(amountText, x + styles.cellPadding, y + styles.cellPadding + 2.5);
-          
-          // Draw Account Name (Normal, Dark Gray)
-          if (accText) {
-            doc.setFont("helvetica", "normal");
-            doc.setTextColor(100, 100, 100);
-            const splitAcc = doc.splitTextToSize(accText, width - (styles.cellPadding * 2));
-            doc.text(splitAcc, x + styles.cellPadding, y + styles.cellPadding + 6.5);
+      // 1. Header (Black & White compatible)
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(20);
+      doc.setTextColor(0, 0, 0); // Pure black
+      doc.text("Arionys Ltd.", 15, 20);
+      
+      doc.setFontSize(12);
+      doc.setTextColor(40); // Dark gray
+      const title = type === 'all' ? 'Complete Financial Statement (Full History)' : `${type.charAt(0).toUpperCase() + type.slice(1)} Statement`;
+      doc.text(title, 15, 28);
+      
+      doc.setFontSize(8);
+      doc.setTextColor(80); // Medium gray
+      doc.text(`Generated on: ${new Date().toLocaleString()}`, 15, 36);
+      doc.text(`Report Scope: ${type.toUpperCase()} · Records: ${txToExport.length}`, 15, 41);
+
+      // 2. Table Data
+      const tableData = txToExport.map(tx => {
+        const accountInfo = tx.type === 'transfer' 
+          ? `From: ${tx.account?.bankName || 'Unknown'} -> To: ${tx.toAccount?.bankName || 'Unknown'}` 
+          : tx.account?.bankName || 'Unknown';
+
+        return [
+          new Date(tx.date).toLocaleDateString(),
+          tx.description,
+          typeLabel(tx.type),
+          `BDT ${tx.amount.toLocaleString()}\n${accountInfo}`,
+          tx.performedBy || 'N/A',
+          tx.createdBy?.name || 'System',
+          tx.approvedBy?.name || '—'
+        ];
+      });
+
+      autoTable(doc, {
+        startY: 48,
+        head: [['Date', 'Description', 'Type', 'Amount', 'By', 'Rec.', 'Appr.']],
+        body: tableData,
+        headStyles: { 
+          fillColor: [0, 0, 0], // Pure black background
+          textColor: [255, 255, 255], // White text
+          fontStyle: 'bold',
+          fontSize: 7
+        },
+        alternateRowStyles: { fillColor: [245, 245, 245] }, // Very light gray
+        margin: { left: 15, right: 15 },
+        styles: { 
+          fontSize: 7, 
+          cellPadding: 2, 
+          overflow: 'linebreak',
+          textColor: [0, 0, 0], // Black text
+          lineColor: [200, 200, 200], // Light gray borders
+          lineWidth: 0.1
+        },
+        columnStyles: {
+          0: { cellWidth: 18 },   // Date
+          1: { cellWidth: 43 },   // Description (wide)
+          2: { cellWidth: 22 },   // Type
+          3: { cellWidth: 25 },   // Amount
+          4: { cellWidth: 24 },   // By (Performed By)
+          5: { cellWidth: 24 },   // Rec. (Recorded By)
+          6: { cellWidth: 24 },   // Appr. (Approved By)
+        },
+        willDrawCell: (data) => {
+          if (data.section === 'body' && data.column.index === 3) {
+            data.cell.text = []; // Prevent autoTable from drawing the default text
+          }
+        },
+        didDrawCell: (data) => {
+          if (data.section === 'body' && data.column.index === 3) {
+            const rawValue = data.row.raw[3] || '';
+            const lines = rawValue.split('\n');
+            const amountText = lines[0] || '';
+            const accText = lines[1] || '';
+            
+            const { x, y, styles, width } = data.cell;
+            
+            // Draw Amount (Bold, Black)
+            doc.setFont("helvetica", "bold");
+            doc.setFontSize(7);
+            doc.setTextColor(0, 0, 0);
+            doc.text(amountText, x + styles.cellPadding, y + styles.cellPadding + 2.5);
+            
+            // Draw Account Name (Normal, Dark Gray)
+            if (accText) {
+              doc.setFont("helvetica", "normal");
+              doc.setTextColor(100, 100, 100);
+              const splitAcc = doc.splitTextToSize(accText, width - (styles.cellPadding * 2));
+              doc.text(splitAcc, x + styles.cellPadding, y + styles.cellPadding + 6.5);
+            }
           }
         }
+      });
+
+      // 3. Financial Summary (B&W compatible)
+      const finalY = doc.lastAutoTable.finalY || 50;
+      const totalRevenue = txToExport.filter(t => t.type === 'revenue').reduce((acc, t) => acc + t.amount, 0);
+      const totalInvestment = txToExport.filter(t => t.type === 'investment').reduce((acc, t) => acc + t.amount, 0);
+      const totalExpense = txToExport.filter(t => t.type === 'expense').reduce((acc, t) => acc + t.amount, 0);
+      const balance = (totalInvestment + totalRevenue) - totalExpense;
+
+      doc.setFontSize(10);
+      doc.setFont("helvetica", "bold");
+      doc.setTextColor(0, 0, 0);
+      doc.text("Financial Summary", 15, finalY + 15);
+
+      doc.setFontSize(8);
+      doc.setFont("helvetica", "normal");
+      
+      doc.text(`Total Investment:`, 15, finalY + 22);
+      doc.text(`BDT ${totalInvestment.toLocaleString()}`, 60, finalY + 22, { align: 'right' });
+
+      doc.text(`Total Inflow:`, 15, finalY + 27);
+      doc.text(`BDT ${totalRevenue.toLocaleString()}`, 60, finalY + 27, { align: 'right' });
+
+      doc.text(`Total Outflow:`, 15, finalY + 32);
+      doc.text(`BDT ${totalExpense.toLocaleString()}`, 60, finalY + 32, { align: 'right' });
+
+      doc.setLineWidth(0.2);
+      doc.line(15, finalY + 34, 60, finalY + 34); // Separator line
+
+      doc.setFont("helvetica", "bold");
+      doc.text(`Net Balance:`, 15, finalY + 39);
+      doc.text(`BDT ${balance.toLocaleString()}`, 60, finalY + 39, { align: 'right' });
+
+      doc.save(`${type}_statement_full_${new Date().toISOString().split('T')[0]}.pdf`);
+    } catch (err) {
+      console.error('Failed to generate statement PDF:', err);
+      alert('Failed to generate PDF statement');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const generateCSV = async () => {
+    setShowDownloadMenu(false);
+    setDownloading(true);
+    try {
+      const txRes = await getTransactions({ all: true, status: 'approved,rejected' });
+      const fullList = txRes.data || [];
+      if (fullList.length === 0) {
+        alert('No transactions found to download.');
+        return;
       }
-    });
 
-    // 3. Financial Summary (B&W compatible)
-    const finalY = doc.lastAutoTable.finalY || 50;
-    const totalRevenue = txToExport.filter(t => t.type === 'revenue').reduce((acc, t) => acc + t.amount, 0);
-    const totalInvestment = txToExport.filter(t => t.type === 'investment').reduce((acc, t) => acc + t.amount, 0);
-    const totalExpense = txToExport.filter(t => t.type === 'expense').reduce((acc, t) => acc + t.amount, 0);
-    const balance = (totalInvestment + totalRevenue) - totalExpense;
+      const headers = ['Date', 'Description', 'Type', 'Amount (BDT)', 'Account', 'Destination Account', 'Performed By', 'Recorded By', 'Approved By', 'Status'];
+      const rows = fullList.map(tx => [
+        `"${new Date(tx.date).toLocaleDateString()}"`,
+        `"${(tx.description || '').replace(/"/g, '""')}"`,
+        `"${typeLabel(tx.type)}"`,
+        tx.amount,
+        `"${tx.account?.bankName || ''}"`,
+        `"${tx.toAccount?.bankName || ''}"`,
+        `"${(tx.performedBy || '').replace(/"/g, '""')}"`,
+        `"${(tx.createdBy?.name || 'System').replace(/"/g, '""')}"`,
+        `"${(tx.approvedBy?.name || '—').replace(/"/g, '""')}"`,
+        `"${tx.status}"`
+      ]);
 
-    doc.setFontSize(10);
-    doc.setFont("helvetica", "bold");
-    doc.setTextColor(0, 0, 0);
-    doc.text("Financial Summary", 15, finalY + 15);
-
-    doc.setFontSize(8);
-    doc.setFont("helvetica", "normal");
-    
-    doc.text(`Total Investment:`, 15, finalY + 22);
-    doc.text(`BDT ${totalInvestment.toLocaleString()}`, 60, finalY + 22, { align: 'right' });
-
-    doc.text(`Total Inflow:`, 15, finalY + 27);
-    doc.text(`BDT ${totalRevenue.toLocaleString()}`, 60, finalY + 27, { align: 'right' });
-
-    doc.text(`Total Outflow:`, 15, finalY + 32);
-    doc.text(`BDT ${totalExpense.toLocaleString()}`, 60, finalY + 32, { align: 'right' });
-
-    doc.setLineWidth(0.2);
-    doc.line(15, finalY + 34, 60, finalY + 34); // Separator line
-
-    doc.setFont("helvetica", "bold");
-    doc.text(`Net Balance:`, 15, finalY + 39);
-    doc.text(`BDT ${balance.toLocaleString()}`, 60, finalY + 39, { align: 'right' });
-
-    doc.save(`${type}_statement_${new Date().toISOString().split('T')[0]}.pdf`);
+      const csvContent = 'data:text/csv;charset=utf-8,\uFEFF' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+      const encodedUri = encodeURI(csvContent);
+      const link = document.createElement('a');
+      link.setAttribute('href', encodedUri);
+      link.setAttribute('download', `transactions-full-history-${new Date().toISOString().split('T')[0]}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch (err) {
+      console.error('Failed to download CSV:', err);
+      alert('Failed to download full history CSV');
+    } finally {
+      setDownloading(false);
+    }
   };
 
   const filterOptions = [
@@ -203,61 +275,88 @@ export default function TransactionHistory({ transactions, onUpdate, filterType,
         </div>
         
         <div className="header-actions">
-          {/* Custom Filter Dropdown */}
-          <div className="custom-dropdown-wrapper">
-            <div 
-              className={`custom-filter-trigger ${showFilterMenu ? 'active' : ''}`}
-              onClick={() => setShowFilterMenu(!showFilterMenu)}
-            >
-              <div className="trigger-content">
-                {currentFilter?.icon}
-                <span>{currentFilter?.label}</span>
-              </div>
-              <ChevronDown size={14} className={`arrow ${showFilterMenu ? 'rotate' : ''}`} />
-            </div>
-
-            {showFilterMenu && (
-              <div className="custom-dropdown-menu animate-pop-in">
-                {filterOptions.map((opt) => (
-                  <div 
-                    key={opt.value}
-                    className={`dropdown-item ${filterType === opt.value ? 'selected' : ''}`}
-                    onClick={() => {
-                      setFilterType(opt.value);
-                      setShowFilterMenu(false);
-                    }}
-                  >
-                    <div className="item-label">
-                      {opt.icon}
-                      <span>{opt.label}</span>
-                    </div>
-                    {filterType === opt.value && <Check size={14} className="check-icon" />}
-                  </div>
-                ))}
-              </div>
+          {/* Search Box */}
+          <div className="search-bar-wrapper">
+            <Search size={15} className="search-icon" />
+            <input 
+              type="text" 
+              placeholder="Search history (desc, person, amt...)" 
+              value={searchTerm || ''}
+              onChange={(e) => setSearchTerm && setSearchTerm(e.target.value)}
+              className="search-input"
+            />
+            {searchTerm && (
+              <button 
+                type="button" 
+                className="search-clear-btn" 
+                onClick={() => setSearchTerm && setSearchTerm('')}
+                title="Clear search"
+              >
+                <X size={14} />
+              </button>
             )}
           </div>
 
-          <div className="download-area">
-            <button 
-              className="btn btn-secondary download-btn"
-              onClick={() => setShowDownloadMenu(!showDownloadMenu)}
-            >
-              <Download size={14} />
-              <span>Download</span>
-              <ChevronDown size={14} className={`arrow ${showDownloadMenu ? 'rotate' : ''}`} />
-            </button>
-            
-            {showDownloadMenu && (
-              <div className="download-menu animate-pop-in">
-                <button onClick={() => generatePDF('all')}>General Statement</button>
-                <button onClick={() => generatePDF('revenue')}>Inflow Statement</button>
-                <button onClick={() => generatePDF('investment')}>Investment Statement</button>
-                <button onClick={() => generatePDF('expense')}>Outflow Statement</button>
-                <div className="menu-divider" />
-                <button onClick={() => generatePDF('rejected')} className="text-danger">Rejected Items</button>
+          <div className="dropdowns-row">
+            {/* Custom Filter Dropdown */}
+            <div className="custom-dropdown-wrapper">
+              <div 
+                className={`custom-filter-trigger ${showFilterMenu ? 'active' : ''}`}
+                onClick={() => setShowFilterMenu(!showFilterMenu)}
+              >
+                <div className="trigger-content">
+                  {currentFilter?.icon}
+                  <span>{currentFilter?.label}</span>
+                </div>
+                <ChevronDown size={14} className={`arrow ${showFilterMenu ? 'rotate' : ''}`} />
               </div>
-            )}
+
+              {showFilterMenu && (
+                <div className="custom-dropdown-menu animate-pop-in">
+                  {filterOptions.map((opt) => (
+                    <div 
+                      key={opt.value}
+                      className={`dropdown-item ${filterType === opt.value ? 'selected' : ''}`}
+                      onClick={() => {
+                        setFilterType(opt.value);
+                        setShowFilterMenu(false);
+                      }}
+                    >
+                      <div className="item-label">
+                        {opt.icon}
+                        <span>{opt.label}</span>
+                      </div>
+                      {filterType === opt.value && <Check size={14} className="check-icon" />}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="download-area">
+              <button 
+                className="btn btn-secondary download-btn"
+                onClick={() => !downloading && setShowDownloadMenu(!showDownloadMenu)}
+                disabled={downloading}
+              >
+                {downloading ? <Loader2 size={14} className="animate-spin text-primary" /> : <Download size={14} />}
+                <span>{downloading ? 'Downloading...' : 'Download'}</span>
+                <ChevronDown size={14} className={`arrow ${showDownloadMenu ? 'rotate' : ''}`} />
+              </button>
+              
+              {showDownloadMenu && (
+                <div className="download-menu animate-pop-in">
+                  <button type="button" onClick={() => generatePDF('all')}>Full Statement (All - PDF)</button>
+                  <button type="button" onClick={generateCSV}>Full History (CSV / Excel)</button>
+                  <div className="menu-divider" />
+                  <button type="button" onClick={() => generatePDF('revenue')}>Inflow Statement (PDF)</button>
+                  <button type="button" onClick={() => generatePDF('investment')}>Investment Statement (PDF)</button>
+                  <button type="button" onClick={() => generatePDF('expense')}>Outflow Statement (PDF)</button>
+                  <div className="menu-divider" />
+                  <button type="button" onClick={() => generatePDF('rejected')} className="text-danger">Rejected Items (PDF)</button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -393,7 +492,11 @@ export default function TransactionHistory({ transactions, onUpdate, filterType,
             <Filter size={32} />
           </div>
           <h4>No Records Found</h4>
-          <p>We couldn't find any finalized transactions matching your criteria.</p>
+          <p>
+            {searchTerm 
+              ? `No transactions found matching "${searchTerm}". Try a different keyword or clear search.` 
+              : "We couldn't find any finalized transactions matching your criteria."}
+          </p>
         </div>
       )}
 
@@ -418,7 +521,53 @@ export default function TransactionHistory({ transactions, onUpdate, filterType,
           margin-bottom: 2rem;
           padding: 0.5rem 0;
         }
-        .header-actions { display: flex; align-items: center; gap: 1rem; }
+        .header-actions { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+        .dropdowns-row { display: flex; align-items: center; gap: 0.75rem; }
+        .search-bar-wrapper {
+          display: flex;
+          align-items: center;
+          gap: 0.5rem;
+          background: white;
+          border: 1px solid #e2e8f0;
+          border-radius: 4px;
+          padding: 0 0.75rem;
+          min-height: 42px;
+          min-width: 250px;
+          transition: all 0.2s;
+          box-shadow: 0 1px 2px rgba(0,0,0,0.02);
+        }
+        .search-bar-wrapper:focus-within {
+          border-color: #0f172a;
+          box-shadow: 0 0 0 4px rgba(15, 23, 42, 0.05);
+        }
+        .search-input {
+          border: none;
+          outline: none;
+          background: transparent;
+          font-size: 0.8125rem;
+          color: #0f172a;
+          font-weight: 500;
+          width: 100%;
+        }
+        .search-input::placeholder {
+          color: #94a3b8;
+          font-weight: 400;
+        }
+        .search-clear-btn {
+          border: none;
+          background: transparent;
+          color: #94a3b8;
+          cursor: pointer;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          padding: 2px;
+          border-radius: 50%;
+          transition: color 0.15s;
+        }
+        .search-clear-btn:hover {
+          color: #0f172a;
+        }
         .title-area h3 { font-size: clamp(1.1rem, 4vw, 1.25rem); font-weight: 800; color: #0f172a; margin-bottom: 0.25rem; }
         .subtitle { font-size: clamp(0.75rem, 3vw, 0.875rem); color: #64748b; }
 
@@ -704,12 +853,14 @@ export default function TransactionHistory({ transactions, onUpdate, filterType,
           .mobile-only { display: block; }
           .tx-card-list { display: flex; }
           .history-header { flex-direction: column; align-items: flex-start; gap: 1.25rem; }
-          .header-actions { flex-direction: row; width: 100%; gap: 0.75rem; align-items: center; }
+          .header-actions { flex-direction: column; width: 100%; gap: 0.75rem; align-items: stretch; }
+          .search-bar-wrapper { width: 100%; min-width: 0; }
+          .dropdowns-row { display: flex; gap: 0.75rem; width: 100%; }
           .custom-dropdown-wrapper, .download-area { flex: 1; min-width: 0; }
           .custom-filter-trigger, .download-btn { width: 100%; padding: 0 0.75rem; font-size: 0.75rem; }
           .trigger-content span, .download-btn span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 0.8125rem; font-weight: 700; }
           .custom-filter-trigger, .download-btn { min-height: 42px; }
-          .download-menu { width: 200px; left: auto; right: 0; }
+          .download-menu { width: 220px; left: auto; right: 0; }
         }
 
         .animate-pop-in {

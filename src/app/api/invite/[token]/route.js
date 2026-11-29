@@ -104,6 +104,7 @@ export async function POST(req, { params }) {
       position: position?.trim() || '',
       role: 'member',
       permissions: sanitizePermissions(invite.permissions?.length ? invite.permissions : DEFAULT_PERMISSIONS),
+      receiveTransactionEmails: Boolean(invite.receiveTransactionEmails),
       companyId: invite.companyId,
       isActive: true,
     });
@@ -132,6 +133,7 @@ export async function POST(req, { params }) {
           email: user.email,
           role: user.role,
           permissions: getUserPermissions(user),
+          receiveTransactionEmails: Boolean(user.receiveTransactionEmails),
           companyId: user.companyId,
           isActive: user.isActive,
           phone: user.phone,

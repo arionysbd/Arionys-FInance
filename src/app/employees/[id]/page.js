@@ -375,6 +375,16 @@ export default function EmployeeDetailsPage() {
                                         )}
                                     </div>
                                 </div>
+                                {employee.account && (
+                                    <div className="info-row">
+                                        <div className="info-label"><Mail size={16}/> Transaction Emails</div>
+                                        <div className="info-value">
+                                            <span className={`status-badge ${employee.account.receiveTransactionEmails ? 'active' : 'inactive'}`}>
+                                                {employee.account.receiveTransactionEmails ? 'Enabled' : 'Disabled'}
+                                            </span>
+                                        </div>
+                                    </div>
+                                )}
                                 {employee.account?.createdAt && (
                                     <div className="info-row">
                                         <div className="info-label"><Calendar size={16}/> Account Created</div>

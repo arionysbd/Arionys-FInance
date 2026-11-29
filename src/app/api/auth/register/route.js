@@ -61,6 +61,7 @@ export async function POST(req) {
       password,
       role: 'owner',
       isActive: true,
+      receiveTransactionEmails: true,
       companyId: companyId,
     });
 

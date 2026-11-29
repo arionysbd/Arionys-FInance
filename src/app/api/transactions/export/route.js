@@ -17,7 +17,13 @@ export async function GET(req) {
       return NextResponse.json({ success: false, message: 'Company ID is required' }, { status: 400 });
     }
 
-    const transactions = await Transaction.find({ companyId }).lean();
+    const transactions = await Transaction.find({ companyId })
+      .populate('createdBy', 'name')
+      .populate('approvedBy', 'name')
+      .populate('account', 'bankName')
+      .populate('toAccount', 'bankName')
+      .sort({ date: -1 })
+      .lean();
     
     return NextResponse.json({ success: true, data: transactions });
   } catch (error) {
