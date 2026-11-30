@@ -235,6 +235,32 @@ export default function TransactionHistory({
     }
   };
 
+  const generateJSON = async () => {
+    setShowDownloadMenu(false);
+    setDownloading(true);
+    try {
+      const txRes = await getTransactions({ all: true, status: 'approved,rejected' });
+      const fullList = txRes.data || [];
+      if (fullList.length === 0) {
+        alert('No transactions found to download.');
+        return;
+      }
+
+      const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(fullList, null, 2));
+      const link = document.createElement('a');
+      link.setAttribute('href', dataStr);
+      link.setAttribute('download', `transactions-full-history-${new Date().toISOString().split('T')[0]}.json`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch (err) {
+      console.error('Failed to download JSON:', err);
+      alert('Failed to download full history JSON');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
   const filterOptions = [
     { value: '', label: 'All Records', icon: <Filter size={14} /> },
     { value: 'revenue', label: 'Inflow', icon: <ArrowUpRight size={14} className="text-tx-revenue" /> },
@@ -348,6 +374,7 @@ export default function TransactionHistory({
                 <div className="download-menu animate-pop-in">
                   <button type="button" onClick={() => generatePDF('all')}>Full Statement (All - PDF)</button>
                   <button type="button" onClick={generateCSV}>Full History (CSV / Excel)</button>
+                  <button type="button" onClick={generateJSON}>Full History (JSON)</button>
                   <div className="menu-divider" />
                   <button type="button" onClick={() => generatePDF('revenue')}>Inflow Statement (PDF)</button>
                   <button type="button" onClick={() => generatePDF('investment')}>Investment Statement (PDF)</button>
