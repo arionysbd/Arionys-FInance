@@ -4,19 +4,23 @@ import { useAuth } from '@/context/AuthContext';
 import Dashboard from '@/components/Dashboard/Dashboard';
 import { getStats, getTransactions } from '@/lib/api';
 import DashboardLayout from '@/components/Layout/DashboardLayout';
+import { useEntityScope } from '@/lib/entityScope';
 
 export default function DashboardPage() {
   const { user, loading: authLoading } = useAuth();
   const [stats, setStats] = useState({ totalInvestment: 0, totalRevenue: 0, totalExpense: 0, netBalance: 0 });
   const [transactions, setTransactions] = useState([]);
   const [loading, setLoading] = useState(true);
+  // Entity in view (header switcher): consolidated, parent or one subsidiary
+  const [entity, , scopeReady] = useEntityScope();
 
   useEffect(() => {
     if (authLoading) return; // Wait for auth to finish
+    if (user?.companyId && !scopeReady) return; // Wait for the remembered entity choice
 
     const fetchData = async () => {
       try {
-        const params = { companyId: user.companyId };
+        const params = { companyId: user.companyId, entity };
         const [statsData, txData] = await Promise.all([
           getStats(params),
           getTransactions({ status: 'approved', ...params }) // Only approved for recent items on dashboard
@@ -37,7 +41,7 @@ export default function DashboardPage() {
     } else {
       setLoading(false);
     }
-  }, [user, authLoading]);
+  }, [user, authLoading, entity, scopeReady]);
 
   if (loading) {
     return (

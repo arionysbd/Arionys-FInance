@@ -61,6 +61,12 @@ const transactionSchema = new mongoose.Schema({
     ref: 'Company',
     required: false,
   },
+  // Entity the transaction is posted to: a subsidiary, or null for the parent company
+  subsidiaryId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Subsidiary',
+    default: null,
+  },
 
   // --- New fields ---
   category:   { type: String, default: '' },
@@ -93,6 +99,7 @@ const transactionSchema = new mongoose.Schema({
 transactionSchema.index({ companyId: 1, status: 1, date: -1 });
 transactionSchema.index({ companyId: 1, createdBy: 1, date: -1 });
 transactionSchema.index({ companyId: 1, account: 1, status: 1 });
+transactionSchema.index({ companyId: 1, subsidiaryId: 1, status: 1, date: -1 });
 
 if (mongoose.models.Transaction) {
   delete mongoose.models.Transaction;

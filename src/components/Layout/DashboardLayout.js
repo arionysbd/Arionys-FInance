@@ -20,13 +20,18 @@ import {
   Bell,
   Clock,
   History,
-  Landmark
+  Landmark,
+  Network
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { usePathname, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { getPendingCount } from '@/lib/api';
 import { hasPermission, canAccessPath, getHomePath, isOwner } from '@/lib/permissions';
+import EntitySwitcher from '@/components/UI/EntitySwitcher';
+
+// Pages whose figures follow the entity chosen in the header switcher
+const ENTITY_SCOPED_PATHS = ['/dashboard', '/transactions', '/reports', '/accounts'];
 
 export default function DashboardLayout({ children }) {
   const { user, logout, loading: authLoading } = useAuth();
@@ -156,6 +161,7 @@ export default function DashboardLayout({ children }) {
       title: 'Organization',
       items: [
         { id: 'employees',    label: 'Employees',          icon: <UserIcon size={20} />,       href: '/employees', permission: 'employees' },
+        { id: 'subsidiaries', label: 'Subsidiaries',       icon: <Network size={20} />,        href: '/subsidiaries', permission: 'subsidiaries' },
         { id: 'business-administration', label: 'Business Admin', icon: <SlidersHorizontal size={20} />, href: '/business-administration', permission: 'business_admin' },
         { id: 'audit-log',    label: 'Audit Log',          icon: <ClipboardList size={20} />,  href: '/audit-log', permission: 'audit_log' },
       ],
@@ -176,6 +182,7 @@ export default function DashboardLayout({ children }) {
     if (pathname === '/transactions/create') return 'Create Transaction';
     if (pathname === '/pending') return 'Pending Approvals';
     if (pathname === '/business-administration') return 'Business Administration';
+    if (pathname === '/subsidiaries') return 'Group Structure';
     if (pathname.startsWith('/employees')) return 'Employees Directory';
     if (pathname === '/reports') return 'Financial Reports';
     if (pathname === '/audit-log') return 'Audit Log';
@@ -194,6 +201,7 @@ export default function DashboardLayout({ children }) {
     if (pathname === '/transactions/create') return 'Transactions / Create';
     if (pathname === '/pending') return 'Pending Approvals';
     if (pathname === '/business-administration') return 'Business Administration';
+    if (pathname === '/subsidiaries') return 'Organization / Subsidiaries';
     if (pathname.startsWith('/employees')) return 'Employees';
     if (pathname === '/reports') return 'Reports';
     if (pathname === '/audit-log') return 'Audit Log';
@@ -297,6 +305,7 @@ export default function DashboardLayout({ children }) {
           <div className="header-flex">
             <h1>{getPageTitle()}</h1>
             <div className="header-actions">
+              {ENTITY_SCOPED_PATHS.includes(pathname) && <EntitySwitcher />}
               {canApprove && (
                 <Link href="/pending" className="notification-bell desktop-bell">
                   <Bell size={20} />
@@ -482,6 +491,7 @@ export default function DashboardLayout({ children }) {
           :global(.desktop-bell) { display: none !important; }
           :global(.notification-bell) { background: transparent; border: none; }
           .header-flex h1 { font-size: clamp(1.25rem, 5vw, 1.5rem); }
+          .header-flex { flex-wrap: wrap; gap: 0.75rem; }
           .desktop-role { display: none; }
           .mobile-role { display: inline; }
         }

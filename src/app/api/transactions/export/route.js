@@ -22,6 +22,7 @@ export async function GET(req) {
       .populate('approvedBy', 'name')
       .populate('account', 'bankName')
       .populate('toAccount', 'bankName')
+      .populate('subsidiaryId', 'name code')
       .sort({ date: -1 })
       .lean();
     

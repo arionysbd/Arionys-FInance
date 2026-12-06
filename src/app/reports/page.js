@@ -5,6 +5,7 @@ import DashboardLayout from '@/components/Layout/DashboardLayout';
 import { hasPermission } from '@/lib/permissions';
 import { PieChart, Loader2, Calendar, TrendingUp, TrendingDown, Scale, Wallet, ArrowRight } from 'lucide-react';
 import axios from 'axios';
+import { useEntities, useEntityScope, entityName, ALL_ENTITIES, setEntityScope } from '@/lib/entityScope';
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -43,17 +44,20 @@ export default function ReportsPage() {
   const [endDate, setEndDate] = useState(defaultEnd.toISOString().split('T')[0]);
 
   const canView = hasPermission(user, 'reports');
+  // Entity in view (header switcher): consolidated, parent or one subsidiary
+  const entities = useEntities();
+  const [entity, , scopeReady] = useEntityScope();
 
   useEffect(() => {
-    if (authLoading || !canView) return;
+    if (authLoading || !canView || !scopeReady) return;
     fetchReportData();
-  }, [user, authLoading]);
+  }, [user, authLoading, entity, scopeReady]);
 
   const fetchReportData = async () => {
     try {
       setLoading(true);
       const res = await axios.get('/api/reports', {
-        params: { startDate, endDate }
+        params: { startDate, endDate, entity }
       });
       if (res.data.success) {
         setData(res.data.data);
@@ -162,7 +166,11 @@ export default function ReportsPage() {
             <form onSubmit={handleFilterSubmit} className="filter-form">
                 <div className="toolbar-title">
                     <h2>Financial Reports</h2>
-                    <p className="text-muted">Analyze your company&apos;s financial performance</p>
+                    <p className="text-muted">
+                      {entities.hasSubsidiaries
+                        ? (entity === ALL_ENTITIES ? 'Consolidated performance across the group' : `Financial performance of ${entityName(entities, entity)}`)
+                        : <>Analyze your company&apos;s financial performance</>}
+                    </p>
                 </div>
                 <div className="filter-group">
                     <label htmlFor="report-start">From</label>
@@ -240,6 +248,64 @@ export default function ReportsPage() {
                         )}
                     </div>
                 </div>
+
+                {data.byEntity && (
+                    <div className="card entity-card">
+                        <div className="chart-header">
+                            <h3>Performance by Entity</h3>
+                            <p className="text-muted">How each company in the group contributed in the selected period</p>
+                        </div>
+                        <div className="entity-table-wrap">
+                            <table className="entity-table">
+                                <thead>
+                                    <tr>
+                                        <th>Entity</th>
+                                        <th className="num">Inflow</th>
+                                        <th className="num">Outflow</th>
+                                        <th className="num">Net Profit</th>
+                                        <th className="num">Investment</th>
+                                        <th className="num">Records</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {data.byEntity.map(row => (
+                                        <tr key={row.id}>
+                                            <td data-label="Entity">
+                                                <button
+                                                    type="button"
+                                                    className="entity-link"
+                                                    title={`Show the report for ${row.name} only`}
+                                                    onClick={() => setEntityScope(user?._id, row.id)}
+                                                >
+                                                    {row.name}
+                                                </button>
+                                                <span className={`entity-tag ${row.isParent ? 'parent' : ''}`}>
+                                                    {row.isParent ? 'Parent' : row.code}
+                                                </span>
+                                                {row.status === 'inactive' && <span className="entity-tag inactive">Inactive</span>}
+                                            </td>
+                                            <td className="num" data-label="Inflow">{formatCurrency(row.revenue)}</td>
+                                            <td className="num" data-label="Outflow">{formatCurrency(row.expense)}</td>
+                                            <td className={`num ${row.netProfit < 0 ? 'text-rose-600' : 'text-emerald-600'}`} data-label="Net Profit">{formatCurrency(row.netProfit)}</td>
+                                            <td className="num" data-label="Investment">{formatCurrency(row.investment)}</td>
+                                            <td className="num" data-label="Records">{row.count}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                                <tfoot>
+                                    <tr>
+                                        <td>Group total</td>
+                                        <td className="num">{formatCurrency(data.metrics.totalRevenue)}</td>
+                                        <td className="num">{formatCurrency(data.metrics.totalExpense)}</td>
+                                        <td className={`num ${data.metrics.netProfit < 0 ? 'text-rose-600' : 'text-emerald-600'}`}>{formatCurrency(data.metrics.netProfit)}</td>
+                                        <td className="num">{formatCurrency(data.metrics.totalInvestment)}</td>
+                                        <td className="num">{data.transactionsCount}</td>
+                                    </tr>
+                                </tfoot>
+                            </table>
+                        </div>
+                    </div>
+                )}
             </>
         ) : null}
 
@@ -271,6 +337,27 @@ export default function ReportsPage() {
             .chart-header { margin-bottom: 2rem; }
             .chart-header h3 { font-size: 1.125rem; font-weight: 800; color: #0f172a; margin-bottom: 0.25rem; }
             .chart-container { height: 400px; width: 100%; position: relative; }
+            .entity-card { margin-top: 2rem; padding: 2rem; background: white; border-radius: 6px; border: 1px solid #e2e8f0; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.02); }
+            .entity-card .chart-header { margin-bottom: 1.25rem; }
+            .entity-table-wrap { overflow-x: auto; }
+            .entity-table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+            .entity-table th { text-align: left; padding: 0.75rem 1rem; font-size: 0.6875rem; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.05em; background: #f8fafc; border-bottom: 1px solid #e2e8f0; white-space: nowrap; }
+            .entity-table td { padding: 0.875rem 1rem; border-bottom: 1px solid #f1f5f9; color: #0f172a; font-weight: 600; white-space: nowrap; }
+            .entity-table tfoot td { font-weight: 900; border-top: 2px solid #e2e8f0; border-bottom: none; background: #f8fafc; }
+            .entity-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+            .entity-link { background: none; border: none; padding: 0; font: inherit; font-weight: 800; color: #0f172a; cursor: pointer; }
+            .entity-link:hover { color: #4f46e5; text-decoration: underline; }
+            .entity-tag { margin-left: 0.5rem; padding: 0.1rem 0.45rem; border-radius: 4px; font-size: 0.6875rem; font-weight: 800; background: #ede9fe; color: #6d28d9; }
+            .entity-tag.parent { background: #f1f5f9; color: #475569; }
+            .entity-tag.inactive { background: #fef3c7; color: #b45309; }
+            @media (max-width: 640px) {
+                .entity-card { padding: 1.25rem; }
+                .entity-table thead, .entity-table tfoot { display: none; }
+                .entity-table tr { display: block; padding: 0.75rem 0; border-bottom: 1px solid #e2e8f0; }
+                .entity-table td { display: flex; justify-content: space-between; gap: 1rem; padding: 0.25rem 0; border: none; white-space: normal; }
+                .entity-table td::before { content: attr(data-label); font-size: 0.75rem; font-weight: 700; color: #64748b; }
+                .entity-table .num { text-align: right; }
+            }
             .empty-chart { height: 100%; display: flex; align-items: center; justify-content: center; color: #94a3b8; font-weight: 600; border: 2px dashed #e2e8f0; border-radius: 6px; background: #f8fafc; }
             
             @media (max-width: 1024px) {

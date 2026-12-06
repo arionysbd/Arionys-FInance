@@ -48,9 +48,13 @@ export async function POST(req) {
         return NextResponse.json({ success: false, message: 'Please choose the account for this transaction.' }, { status: 400 });
       }
       const Account = (await import('@/models/Account')).default;
-      const owned = await Account.exists({ _id: accountId, companyId: user.companyId });
+      const owned = await Account.findOne({ _id: accountId, companyId: user.companyId }).select('subsidiaryId').lean();
       if (!owned) {
         return NextResponse.json({ success: false, message: 'Account not found.' }, { status: 404 });
+      }
+      // The account must belong to the entity the transaction was posted to
+      if (String(owned.subsidiaryId || '') !== String(transaction.subsidiaryId || '')) {
+        return NextResponse.json({ success: false, message: 'That account belongs to a different entity. Choose an account of the entity this transaction was posted to.' }, { status: 400 });
       }
       transaction.account = accountId;
     }

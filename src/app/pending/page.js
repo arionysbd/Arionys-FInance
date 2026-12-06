@@ -6,6 +6,7 @@ import CustomSelect from '@/components/UI/CustomSelect';
 import DashboardLayout from '@/components/Layout/DashboardLayout';
 import { CheckCircle, XCircle, Loader2, ArrowUpRight, TrendingDown, Wallet, ArrowRightLeft, Banknote } from 'lucide-react';
 import Link from 'next/link';
+import { useEntities, entityName, belongsTo } from '@/lib/entityScope';
 
 const TYPE_META = {
   revenue: { icon: ArrowUpRight, label: 'Inflow' },
@@ -30,6 +31,7 @@ export default function PendingApprovalsPage() {
   const [bulkDialog, setBulkDialog] = useState(null);
   const [bulkAccount, setBulkAccount] = useState('');
   const [bulkRunning, setBulkRunning] = useState(false);
+  const entities = useEntities();
 
   const fetchPending = async () => {
     try {
@@ -57,7 +59,7 @@ export default function PendingApprovalsPage() {
   const initiateAction = (transactionId, status, kind = 'transaction') => {
     const tx = kind === 'transaction' ? transactions.find(t => t._id === transactionId) : null;
     setApproveAccount(tx?.account?._id || '');
-    setConfirmDialog({ isOpen: true, transactionId, status, kind, txType: tx?.type });
+    setConfirmDialog({ isOpen: true, transactionId, status, kind, txType: tx?.type, entityId: tx?.subsidiaryId?._id || null });
   };
 
   // Approving a (non-transfer) transaction requires choosing the bank account
@@ -134,6 +136,9 @@ export default function PendingApprovalsPage() {
       isOwn: false,
       // Approving needs an account to be chosen
       needsAccount: !tx.account && tx.type !== 'transfer',
+      // Entity the transaction was posted to (null = parent company)
+      entityId: tx.subsidiaryId?._id || null,
+      entityLabel: tx.subsidiaryId?.name || null,
     })),
     ...loans.map(loan => ({
       kind: 'loan',
@@ -155,6 +160,22 @@ export default function PendingApprovalsPage() {
   const selectedRows = selectableRows.filter(r => selected.has(rowKey(r)));
   const allSelected = selectableRows.length > 0 && selectedRows.length === selectableRows.length;
   const bulkNeedsAccount = selectedRows.filter(r => r.needsAccount);
+  // One account can only be applied to transactions of a single entity
+  const bulkEntityIds = [...new Set(bulkNeedsAccount.map(r => String(r.entityId || '')))];
+  const bulkMixedEntities = bulkEntityIds.length > 1;
+  const bulkEntityId = bulkEntityIds[0] || null;
+
+  // Accounts offered when approving: only those of the transaction's entity, with balances
+  const accountOptions = (entityId) => accounts
+    .filter(acc => belongsTo(acc, entityId))
+    .map(acc => ({
+      value: acc._id,
+      label: `${acc.bankName} (BDT ${Math.round(acc.balance || 0).toLocaleString()})`,
+      subtext: acc.acName || undefined,
+    }));
+  const entityTag = (row) => entities.hasSubsidiaries && row.kind === 'transaction' ? (
+    <span className={`entity-tag ${row.entityId ? '' : 'parent'}`}>{row.entityLabel || entities.parent.name}</span>
+  ) : null;
 
   const toggleRow = (row) => {
     setSelected(prev => {
@@ -293,6 +314,7 @@ export default function PendingApprovalsPage() {
                           ) : (
                             <span className="tx-main-desc">{row.description}</span>
                           )}
+                          {entityTag(row)}
                         </td>
                         <td data-label="Account Info">
                           <span className="tx-account">{row.account}</span>
@@ -376,6 +398,7 @@ export default function PendingApprovalsPage() {
                     ) : (
                       <h3 className="ac-title">{row.description}</h3>
                     )}
+                    {entityTag(row)}
                     <p className="ac-account">{row.account}</p>
                   </div>
 
@@ -433,27 +456,30 @@ export default function PendingApprovalsPage() {
                 ? 'All selected transactions and loans will be approved.'
                 : 'All selected transactions and loans will be rejected. This cannot be undone.'}
             </p>
-            {bulkDialog.status === 'approved' && bulkNeedsAccount.length > 0 && (
+            {bulkDialog.status === 'approved' && bulkNeedsAccount.length > 0 && (bulkMixedEntities ? (
+              <p className="approve-warning">
+                The selected transactions without an account belong to different entities. Approve them per entity so each one is booked to its own account.
+              </p>
+            ) : (
               <div className="approve-account">
-                <label>Account for {bulkNeedsAccount.length} transaction{bulkNeedsAccount.length === 1 ? '' : 's'} without one</label>
+                <label>
+                  Account for {bulkNeedsAccount.length} transaction{bulkNeedsAccount.length === 1 ? '' : 's'} without one
+                  {entities.hasSubsidiaries ? ` (${entityName(entities, bulkEntityId)})` : ''}
+                </label>
                 <CustomSelect
                   placeholder="Select account..."
                   value={bulkAccount}
                   onChange={setBulkAccount}
-                  options={accounts.map(acc => ({
-                    value: acc._id,
-                    label: `${acc.bankName} (BDT ${Math.round(acc.balance || 0).toLocaleString()})`,
-                    subtext: acc.acName || undefined,
-                  }))}
+                  options={accountOptions(bulkEntityId)}
                 />
               </div>
-            )}
+            ))}
             <div className="modal-actions">
               <button className="btn-cancel" onClick={() => setBulkDialog(null)} disabled={bulkRunning}>Cancel</button>
               <button
                 className={`btn-confirm ${bulkDialog.status}`}
                 onClick={runBulk}
-                disabled={bulkRunning || (bulkDialog.status === 'approved' && bulkNeedsAccount.length > 0 && !bulkAccount)}
+                disabled={bulkRunning || (bulkDialog.status === 'approved' && bulkNeedsAccount.length > 0 && (bulkMixedEntities || !bulkAccount))}
               >
                 {bulkRunning ? 'Working...' : `Yes, ${bulkDialog.status === 'approved' ? 'Approve' : 'Reject'} all`}
               </button>
@@ -473,16 +499,12 @@ export default function PendingApprovalsPage() {
             </p>
             {needsAccount && (
               <div className="approve-account">
-                <label>Account</label>
+                <label>Account{entities.hasSubsidiaries ? ` of ${entityName(entities, confirmDialog.entityId)}` : ''}</label>
                 <CustomSelect
                   placeholder="Select account..."
                   value={approveAccount}
                   onChange={setApproveAccount}
-                  options={accounts.map(acc => ({
-                    value: acc._id,
-                    label: `${acc.bankName} (BDT ${Math.round(acc.balance || 0).toLocaleString()})`,
-                    subtext: acc.acName || undefined,
-                  }))}
+                  options={accountOptions(confirmDialog.entityId)}
                 />
               </div>
             )}
@@ -766,6 +788,9 @@ export default function PendingApprovalsPage() {
           from { opacity: 0; transform: scale(0.95); }
           to { opacity: 1; transform: scale(1); }
         }
+        .entity-tag { display: inline-block; margin-top: 0.25rem; padding: 0.1rem 0.45rem; border-radius: 4px; font-size: 0.6875rem; font-weight: 800; background: #ede9fe; color: #6d28d9; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .entity-tag.parent { background: #f1f5f9; color: #475569; }
+        .approve-warning { margin: 0 0 1.25rem; padding: 0.75rem 1rem; border-radius: 6px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; font-size: 0.8125rem; font-weight: 600; line-height: 1.5; }
         .approve-account { display: flex; flex-direction: column; gap: 0.375rem; margin: 0 0 1.25rem; }
         .approve-account label { font-size: 0.8125rem; font-weight: 600; color: #334155; }
         .btn-confirm:disabled { opacity: 0.5; cursor: not-allowed; }

@@ -50,10 +50,16 @@ export async function PATCH(req, { params }) {
       loan.paidFromAccount = paidFromAccount;
     }
 
+    // The disbursement is booked to the entity that owns the account actually debited
+    const debited = String(account._id) === String(loan.paidFromAccount)
+      ? account
+      : await Account.findOne({ _id: loan.paidFromAccount, companyId: authUser.companyId }).select('subsidiaryId').lean();
+
     // Create the disbursement transaction
     const disbursementTx = await Transaction.create([{
         type: 'loan_disbursement',
         account: loan.paidFromAccount,
+        subsidiaryId: debited?.subsidiaryId || null,
         amount: loan.amount,
         currency: loan.currency || 'BDT',
         description: `Employee loan disbursement — ${loan.employeeName}`,

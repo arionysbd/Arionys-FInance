@@ -29,7 +29,12 @@ export async function POST(req) {
     // Imported records are added as new, pending transactions so they still go through approval.
     // Records that already exist (same _id in this company) are skipped, never overwritten.
     const ALLOWED_TYPES = ['revenue', 'expense', 'investment', 'transfer'];
-    const companyAccounts = new Set((await Account.find({ companyId }).select('_id').lean()).map(a => String(a._id)));
+    const Subsidiary = (await import('@/models/Subsidiary')).default;
+    // accountId -> owning entity ('' = parent company)
+    const accountEntity = new Map((await Account.find({ companyId }).select('_id subsidiaryId').lean())
+      .map(a => [String(a._id), String(a.subsidiaryId || '')]));
+    const companyAccounts = new Set(accountEntity.keys());
+    const activeSubsidiaries = new Set((await Subsidiary.find({ companyId, status: 'active' }).select('_id').lean()).map(s => String(s._id)));
     const existingIds = new Set(
       (await Transaction.find({ companyId, _id: { $in: transactions.map(t => t._id).filter(id => mongoose.isValidObjectId(id)) } })
         .select('_id').lean()).map(t => String(t._id))
@@ -41,10 +46,14 @@ export async function POST(req) {
       const amount = Number(tx.amount);
       const accountId = tx.account?._id || tx.account;
       const toAccountId = tx.toAccount?._id || tx.toAccount;
+      // Entity from the backup ('' = parent); it must be an active subsidiary and own the (source) account
+      const entityId = String(tx.subsidiaryId?._id || tx.subsidiaryId || '');
       const valid =
         ALLOWED_TYPES.includes(tx.type) &&
         amount > 0 &&
         companyAccounts.has(String(accountId)) &&
+        (entityId === '' || activeSubsidiaries.has(entityId)) &&
+        accountEntity.get(String(accountId)) === entityId &&
         (tx.type !== 'transfer' || (companyAccounts.has(String(toAccountId)) && String(toAccountId) !== String(accountId)));
 
       if (!valid || (tx._id && existingIds.has(String(tx._id)))) {
@@ -61,6 +70,7 @@ export async function POST(req) {
         toAccount: tx.type === 'transfer' ? toAccountId : undefined,
         date: tx.date ? new Date(tx.date) : new Date(),
         companyId,
+        subsidiaryId: entityId || null,
         createdBy: authUser._id,
         status: 'pending',
       });

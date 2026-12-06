@@ -6,6 +6,8 @@ import DashboardLayout from '@/components/Layout/DashboardLayout';
 import { hasPermission } from '@/lib/permissions';
 import { Wallet, Plus, Copy, Check, X, Landmark, TrendingUp, TrendingDown, MoreVertical, Download } from 'lucide-react';
 import { typeLabel } from '@/lib/transactionTypes';
+import CustomSelect from '@/components/UI/CustomSelect';
+import { useEntities, useEntityScope, postingOptions, toSubsidiaryId, entityName, ALL_ENTITIES, PARENT_ENTITY } from '@/lib/entityScope';
 
 export default function AccountsPage() {
   const { user } = useAuth();
@@ -25,6 +27,10 @@ export default function AccountsPage() {
     routingNo: ''
   });
   const [submitting, setSubmitting] = useState(false);
+  // Entity in view (header switcher) and the entity that will own a new account
+  const entities = useEntities();
+  const [entity, , scopeReady] = useEntityScope();
+  const [ownerEntity, setOwnerEntity] = useState(PARENT_ENTITY);
 
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -38,7 +44,7 @@ export default function AccountsPage() {
 
   const fetchData = async () => {
     try {
-      const params = { companyId: user.companyId };
+      const params = { companyId: user.companyId, entity };
       const [accountsRes, statsRes] = await Promise.all([
         getAccounts(params),
         getStats(params)
@@ -65,8 +71,15 @@ export default function AccountsPage() {
   };
 
   useEffect(() => {
-    if (user?.companyId) fetchData();
-  }, [user]);
+    if (user?.companyId && scopeReady) fetchData();
+  }, [user, entity, scopeReady]);
+
+  // New accounts default to the entity in view (or the parent in the consolidated view)
+  const openForm = () => {
+    const postable = entities.activeSubsidiaries.some(s => s._id === entity);
+    setOwnerEntity(postable ? entity : PARENT_ENTITY);
+    setShowForm(true);
+  };
 
   const handleInputChange = (e) => {
     const { name, value } = e.target;
@@ -223,6 +236,7 @@ export default function AccountsPage() {
         bankName: formData.bankName,
         branch: formData.branch,
         routingNo: formData.routingNo,
+        subsidiaryId: toSubsidiaryId(ownerEntity),
         userId: user._id,
         companyId: user.companyId
       });
@@ -302,7 +316,7 @@ export default function AccountsPage() {
             </div>
           </div>
           {hasPermission(user, 'accounts') && (
-            <button className="btn-primary" onClick={() => setShowForm(true)}>
+            <button className="btn-primary" onClick={openForm}>
               <Plus size={16} />
               New Account
             </button>
@@ -324,6 +338,20 @@ export default function AccountsPage() {
               </div>
 
               <form onSubmit={handleSubmit}>
+                {entities.hasSubsidiaries && (
+                  <>
+                    <div className="form-section-label">Owning Entity</div>
+                    <div className="fg" style={{ marginBottom: '1.25rem' }}>
+                      <label>Account belongs to <span className="req">*</span></label>
+                      <CustomSelect
+                        ariaLabel="Owning entity"
+                        value={ownerEntity}
+                        onChange={setOwnerEntity}
+                        options={postingOptions(entities)}
+                      />
+                    </div>
+                  </>
+                )}
                 <div className="form-section-label">Bank Details</div>
                 <div className="form-grid-2">
                   <div className="fg" style={{ gridColumn: '1 / -1' }}>
@@ -370,8 +398,12 @@ export default function AccountsPage() {
           <div className="empty-state">
             <div className="empty-icon-wrap"><Wallet size={32} /></div>
             <h3>No accounts yet</h3>
-            <p>Create your first bank account to start tracking balances.</p>
-            <button className="btn btn-primary" onClick={() => setShowForm(true)}>
+            <p>
+              {entities.hasSubsidiaries && entity !== ALL_ENTITIES
+                ? `Create a bank account for ${entityName(entities, entity)} to start posting its transactions.`
+                : 'Create your first bank account to start tracking balances.'}
+            </p>
+            <button className="btn btn-primary" onClick={openForm}>
               <Plus size={15} /> Create Account
             </button>
           </div>
@@ -394,6 +426,11 @@ export default function AccountsPage() {
                       <div>
                         <h3 className="ac-title">{displayTitle}</h3>
                         {displaySub !== displayTitle && <p className="ac-subtitle">{displaySub}</p>}
+                        {entities.hasSubsidiaries && (
+                          <span className={`ac-entity ${account.subsidiaryId ? '' : 'parent'}`}>
+                            {entityName(entities, account.subsidiaryId)}
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -531,6 +568,8 @@ export default function AccountsPage() {
         /* ─── Modal ─── */
         .modal { max-width: 620px; }
 
+        .ac-entity { display: inline-block; margin-top: 0.35rem; padding: 0.1rem 0.45rem; border-radius: 4px; font-size: 0.6875rem; font-weight: 800; background: #ede9fe; color: #6d28d9; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .ac-entity.parent { background: #f1f5f9; color: #475569; }
         .form-section-label {
           font-size: 0.75rem; font-weight: 800;
           text-transform: uppercase; letter-spacing: 0.05em;

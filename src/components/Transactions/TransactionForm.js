@@ -4,12 +4,23 @@ import { useAuth } from '@/context/AuthContext';
 import axios from 'axios';
 import { hasPermission, canPickTransactionAccount } from '@/lib/permissions';
 import { refreshPendingCount } from '@/lib/api';
-import { FileText, Tag, Send, User, Wallet, ArrowUpRight, TrendingDown, DollarSign, ChevronDown, Check, ArrowRightLeft, CreditCard } from 'lucide-react';
+import CustomSelect from '@/components/UI/CustomSelect';
+import { useEntities, useEntityScope, postingOptions, belongsTo, toSubsidiaryId, entityName, PARENT_ENTITY } from '@/lib/entityScope';
+import { FileText, Tag, Send, User, Wallet, ArrowUpRight, TrendingDown, DollarSign, ChevronDown, Check, ArrowRightLeft, CreditCard, Building2 } from 'lucide-react';
 
 export default function TransactionForm({ onTransactionAdded }) {
   const { user } = useAuth();
   // General employees only record Inflow/Outflow; the approver picks the bank account
   const canPickAccount = canPickTransactionAccount(user);
+  const entities = useEntities();
+  const [scope, , scopeReady] = useEntityScope();
+  // Entity the transaction is posted to: 'parent' or a subsidiary id. Until the user picks one,
+  // it follows the header switcher when that shows an entity that can take postings.
+  const [chosenEntity, setChosenEntity] = useState(null);
+  const defaultEntity = scopeReady && entities.activeSubsidiaries.some(s => s._id === scope) ? scope : PARENT_ENTITY;
+  const entity = chosenEntity && (chosenEntity === PARENT_ENTITY || entities.activeSubsidiaries.some(s => s._id === chosenEntity))
+    ? chosenEntity
+    : defaultEntity;
   const [formData, setFormData] = useState({
     type: 'revenue',
     amount: '',
@@ -57,6 +68,23 @@ export default function TransactionForm({ onTransactionAdded }) {
     }
   }, [user]);
 
+  // Switching entity clears the source account, which must belong to the new entity
+  const handleEntityChange = (value) => {
+    setChosenEntity(value);
+    setFormData(prev => ({ ...prev, account: '' }));
+  };
+
+  // The account must belong to the posting entity; a transfer may go to any entity's account (intercompany)
+  const entityAccounts = accounts.filter(a => belongsTo(a, entity));
+  const accountLabel = (acc) => {
+    if (!acc) return '';
+    if (!entities.hasSubsidiaries || belongsTo(acc, entity)) return acc.bankName;
+    return `${acc.bankName} · ${entityName(entities, acc.subsidiaryId)}`;
+  };
+  const toAccountChoices = accounts.filter(a => a._id !== formData.account);
+  const destination = accounts.find(a => a._id === formData.toAccount);
+  const isIntercompany = formData.type === 'transfer' && destination && !belongsTo(destination, entity);
+
   const handleInputChange = (e) => {
     const { name, value } = e.target;
     setFormData({ ...formData, [name]: value });
@@ -103,6 +131,7 @@ export default function TransactionForm({ onTransactionAdded }) {
 
       await axios.post('/api/transactions', {
         ...formData,
+        subsidiaryId: toSubsidiaryId(entity),
         performedBy: finalPerformedBy,
         amount: parseFloat(formData.amount),
         userId: user._id,
@@ -163,6 +192,20 @@ export default function TransactionForm({ onTransactionAdded }) {
 
       <form onSubmit={handleSubmit} className="tx-form">
         <div className="form-grid">
+          {/* Posting entity: only when the company has subsidiaries */}
+          {entities.hasSubsidiaries && (
+            <div className="form-group">
+              <label>Posting Entity <span style={{ color: '#ef4444' }}>*</span></label>
+              <CustomSelect
+                ariaLabel="Posting entity"
+                icon={<Building2 size={16} />}
+                value={entity}
+                onChange={handleEntityChange}
+                options={postingOptions(entities)}
+              />
+            </div>
+          )}
+
           {/* Transaction Type Custom Select */}
           <div className="form-group">
             <label>Transaction Type <span style={{ color: '#ef4444' }}>*</span></label>
@@ -227,14 +270,14 @@ export default function TransactionForm({ onTransactionAdded }) {
                 >
                   <div className="trigger-content">
                     <CreditCard size={16} />
-                    <span>{accounts.find(a => a._id === formData.account)?.bankName || 'Select Account'}</span>
+                    <span>{entityAccounts.find(a => a._id === formData.account)?.bankName || 'Select Account'}</span>
                   </div>
                   <ChevronDown size={16} className={`arrow-icon ${openSelect === 'account' ? 'rotate' : ''}`} />
                 </div>
                 
                 {openSelect === 'account' && (
                   <div className="custom-options animate-pop-in">
-                    {accounts.map((acc) => (
+                    {entityAccounts.map((acc) => (
                       <div 
                         key={acc._id}
                         className={`custom-option ${formData.account === acc._id ? 'selected' : ''}`}
@@ -247,9 +290,9 @@ export default function TransactionForm({ onTransactionAdded }) {
                         {formData.account === acc._id && <Check size={14} className="check-icon" />}
                       </div>
                     ))}
-                    {accounts.length === 0 && (
+                    {entityAccounts.length === 0 && (
                       <div className="custom-option" style={{ color: '#94a3b8', cursor: 'default' }}>
-                        No accounts available
+                        {entities.hasSubsidiaries ? `No accounts for ${entityName(entities, entity)} yet` : 'No accounts available'}
                       </div>
                     )}
                   </div>
@@ -267,14 +310,19 @@ export default function TransactionForm({ onTransactionAdded }) {
                   >
                     <div className="trigger-content">
                       <CreditCard size={16} />
-                      <span>{accounts.find(a => a._id === formData.account)?.bankName || 'Select Source Account'}</span>
+                      <span>{entityAccounts.find(a => a._id === formData.account)?.bankName || 'Select Source Account'}</span>
                     </div>
                     <ChevronDown size={16} className={`arrow-icon ${openSelect === 'account' ? 'rotate' : ''}`} />
                   </div>
                   
                   {openSelect === 'account' && (
                     <div className="custom-options animate-pop-in">
-                      {accounts.map((acc) => (
+                      {entityAccounts.length === 0 && (
+                        <div className="custom-option" style={{ color: '#94a3b8', cursor: 'default' }}>
+                          {entities.hasSubsidiaries ? `No accounts for ${entityName(entities, entity)} yet` : 'No accounts available'}
+                        </div>
+                      )}
+                      {entityAccounts.map((acc) => (
                         <div 
                           key={acc._id}
                           className={`custom-option ${formData.account === acc._id ? 'selected' : ''}`}
@@ -301,14 +349,14 @@ export default function TransactionForm({ onTransactionAdded }) {
                   >
                     <div className="trigger-content">
                       <CreditCard size={16} />
-                      <span>{accounts.find(a => a._id === formData.toAccount)?.bankName || 'Select Destination Account'}</span>
+                      <span>{accountLabel(destination) || 'Select Destination Account'}</span>
                     </div>
                     <ChevronDown size={16} className={`arrow-icon ${openSelect === 'toAccount' ? 'rotate' : ''}`} />
                   </div>
                   
                   {openSelect === 'toAccount' && (
                     <div className="custom-options animate-pop-in">
-                      {accounts.map((acc) => (
+                      {toAccountChoices.map((acc) => (
                         <div 
                           key={acc._id}
                           className={`custom-option ${formData.toAccount === acc._id ? 'selected' : ''}`}
@@ -316,7 +364,7 @@ export default function TransactionForm({ onTransactionAdded }) {
                         >
                           <div className="option-label">
                             <CreditCard size={16} />
-                            <span>{acc.bankName}</span>
+                            <span>{accountLabel(acc)}</span>
                           </div>
                           {formData.toAccount === acc._id && <Check size={14} className="check-icon" />}
                         </div>
@@ -324,6 +372,11 @@ export default function TransactionForm({ onTransactionAdded }) {
                     </div>
                   )}
                 </div>
+                {isIntercompany && (
+                  <p className="intercompany-note">
+                    Intercompany transfer: {entityName(entities, entity)} → {entityName(entities, destination.subsidiaryId)}
+                  </p>
+                )}
               </div>
             </>
           )}
@@ -506,6 +559,7 @@ export default function TransactionForm({ onTransactionAdded }) {
         .option-label { display: flex; align-items: center; gap: 0.75rem; font-size: 0.875rem; font-weight: 700; color: #0f172a; }
         .option-label :global(svg) { color: #64748b; }
         .check-icon { color: #0f172a; }
+        .intercompany-note { margin: 0.5rem 0 0; font-size: 0.75rem; font-weight: 700; color: #7c3aed; }
 
         /* Standard Input Styles */
         .input-with-icon { position: relative; display: flex; align-items: center; }

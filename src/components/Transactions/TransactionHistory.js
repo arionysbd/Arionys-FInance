@@ -3,6 +3,7 @@ import { useState, useRef, useEffect } from 'react';
 import { Search, X, Filter, CheckCircle, XCircle, Download, ChevronDown, Check, ArrowUpRight, TrendingDown, Wallet, ArrowRightLeft, Loader2 } from 'lucide-react';
 import { typeLabel } from '@/lib/transactionTypes';
 import { getTransactions } from '@/lib/api';
+import { useEntities, useEntityScope, entityName, ALL_ENTITIES } from '@/lib/entityScope';
 
 export default function TransactionHistory({ 
   transactions, 
@@ -19,6 +20,15 @@ export default function TransactionHistory({
   const [showFilterMenu, setShowFilterMenu] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const filterRef = useRef(null);
+  // Entity in view: exports cover the same entity as the list
+  const entities = useEntities();
+  const [entity] = useEntityScope();
+  // In the consolidated view each row shows which entity it was posted to
+  const showEntity = entities.hasSubsidiaries && entity === ALL_ENTITIES;
+  const rowEntity = (tx) => tx.subsidiaryId
+    ? { label: tx.subsidiaryId.code || tx.subsidiaryId.name, title: tx.subsidiaryId.name, parent: false }
+    : { label: 'Parent', title: entities.parent.name, parent: true };
+  const scopeName = entity === ALL_ENTITIES ? `${entities.parent.name} (Consolidated)` : entityName(entities, entity);
 
   // Close menus on click outside
   useEffect(() => {
@@ -42,6 +52,7 @@ export default function TransactionHistory({
       // Always fetch the FULL history matching the requested type from the database
       const params = {
         all: true,
+        entity,
         status: isRejected ? 'rejected' : 'approved',
         type: isAll || isRejected ? undefined : type,
       };
@@ -65,7 +76,7 @@ export default function TransactionHistory({
       doc.setFont("helvetica", "bold");
       doc.setFontSize(20);
       doc.setTextColor(0, 0, 0); // Pure black
-      doc.text("Arionys Ltd.", 15, 20);
+      doc.text(entities.hasSubsidiaries ? scopeName : "Arionys Ltd.", 15, 20);
       
       doc.setFontSize(12);
       doc.setTextColor(40); // Dark gray
@@ -85,7 +96,7 @@ export default function TransactionHistory({
 
         return [
           new Date(tx.date).toLocaleDateString(),
-          tx.description,
+          showEntity ? `[${rowEntity(tx).label}] ${tx.description}` : tx.description,
           typeLabel(tx.type),
           `BDT ${tx.amount.toLocaleString()}\n${accountInfo}`,
           tx.performedBy || 'N/A',
@@ -198,16 +209,17 @@ export default function TransactionHistory({
     setShowDownloadMenu(false);
     setDownloading(true);
     try {
-      const txRes = await getTransactions({ all: true, status: 'approved,rejected' });
+      const txRes = await getTransactions({ all: true, status: 'approved,rejected', entity });
       const fullList = txRes.data || [];
       if (fullList.length === 0) {
         alert('No transactions found to download.');
         return;
       }
 
-      const headers = ['Date', 'Description', 'Type', 'Amount (BDT)', 'Account', 'Destination Account', 'Performed By', 'Recorded By', 'Approved By', 'Status'];
+      const headers = ['Date', ...(entities.hasSubsidiaries ? ['Entity'] : []), 'Description', 'Type', 'Amount (BDT)', 'Account', 'Destination Account', 'Performed By', 'Recorded By', 'Approved By', 'Status'];
       const rows = fullList.map(tx => [
         `"${new Date(tx.date).toLocaleDateString()}"`,
+        ...(entities.hasSubsidiaries ? [`"${rowEntity(tx).title.replace(/"/g, '""')}"`] : []),
         `"${(tx.description || '').replace(/"/g, '""')}"`,
         `"${typeLabel(tx.type)}"`,
         tx.amount,
@@ -239,7 +251,7 @@ export default function TransactionHistory({
     setShowDownloadMenu(false);
     setDownloading(true);
     try {
-      const txRes = await getTransactions({ all: true, status: 'approved,rejected' });
+      const txRes = await getTransactions({ all: true, status: 'approved,rejected', entity });
       const fullList = txRes.data || [];
       if (fullList.length === 0) {
         alert('No transactions found to download.');
@@ -406,6 +418,11 @@ export default function TransactionHistory({
                 <td className="date-cell">{new Date(tx.date).toLocaleDateString()}</td>
                 <td>
                   <div className="tx-desc-cell">
+                    {showEntity && (
+                      <span className={`entity-badge ${rowEntity(tx).parent ? 'parent' : ''}`} title={rowEntity(tx).title}>
+                        {rowEntity(tx).label}
+                      </span>
+                    )}
                     <span className="tx-main-desc">{tx.description}</span>
                   </div>
                 </td>
@@ -483,6 +500,11 @@ export default function TransactionHistory({
             </header>
 
             <div className="txm-body">
+              {showEntity && (
+                <span className={`entity-badge ${rowEntity(tx).parent ? 'parent' : ''}`} title={rowEntity(tx).title}>
+                  {rowEntity(tx).title}
+                </span>
+              )}
               <h4 className="txm-title">{tx.description}</h4>
               <p className="txm-account">
                 {tx.type === 'transfer'
@@ -728,6 +750,8 @@ export default function TransactionHistory({
         .type-expense { background: #fef2f2; border-color: #fee2e2; color: #b91c1c; }
         .type-transfer { background: #f5f3ff; border-color: #ede9fe; color: #6d28d9; }
         
+        .entity-badge { display: inline-block; align-self: flex-start; margin-bottom: 0.25rem; padding: 0.1rem 0.45rem; border-radius: 4px; font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.03em; background: #ede9fe; color: #6d28d9; border: 1px solid #ddd6fe; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .entity-badge.parent { background: #f1f5f9; color: #475569; border-color: #e2e8f0; }
         .tx-account-desc { font-size: 0.75rem; color: #64748b; font-weight: 600; margin-top: 0.1rem; }
 
         .amount-cell-premium { font-weight: 800; color: #0f172a; white-space: nowrap; }

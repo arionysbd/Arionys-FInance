@@ -6,6 +6,7 @@ import TransactionHistory from '@/components/Transactions/TransactionHistory';
 import { getStats, getTransactions, exportTransactions, importTransactions } from '@/lib/api';
 import DashboardLayout from '@/components/Layout/DashboardLayout';
 import { Plus, Download, Upload, Loader2 } from 'lucide-react';
+import { useEntityScope } from '@/lib/entityScope';
 
 export default function TransactionsPage() {
   const { user, loading: authLoading } = useAuth();
@@ -22,6 +23,8 @@ export default function TransactionsPage() {
   const [exporting, setExporting] = useState(false);
   const [importing, setImporting] = useState(false);
   const fileInputRef = useRef(null);
+  // Entity in view (header switcher): consolidated, parent or one subsidiary
+  const [entity, , scopeReady] = useEntityScope();
 
   useEffect(() => {
     const handler = setTimeout(() => {
@@ -32,7 +35,7 @@ export default function TransactionsPage() {
 
   const fetchStats = async () => {
     try {
-      const { data } = await getStats({ companyId: user.companyId });
+      const { data } = await getStats({ companyId: user.companyId, entity });
       setStats(data);
     } catch (err) {
       console.error('Error fetching stats:', err);
@@ -43,6 +46,7 @@ export default function TransactionsPage() {
     try {
       const params = { 
         companyId: user.companyId,
+        entity,
         page: pageNumber,
         limit: 20
       };
@@ -81,6 +85,7 @@ export default function TransactionsPage() {
 
   useEffect(() => {
     if (authLoading) return; // Wait for auth to finish initializing
+    if (user?.companyId && !scopeReady) return; // Wait for the remembered entity choice
     if (user?.companyId) {
       setPage(1);
       loadData(debouncedSearch, filterType);
@@ -88,7 +93,7 @@ export default function TransactionsPage() {
       // Auth is done but no user/companyId — stop loading skeleton
       setLoading(false);
     }
-  }, [user, filterType, debouncedSearch, authLoading]);
+  }, [user, filterType, debouncedSearch, authLoading, entity, scopeReady]);
 
   const loadMore = useCallback(async () => {
     if (!loadingMore && hasMore) {
@@ -98,7 +103,7 @@ export default function TransactionsPage() {
       await fetchTransactions(nextPage, true, debouncedSearch, filterType);
       setLoadingMore(false);
     }
-  }, [page, hasMore, loadingMore, user, filterType, debouncedSearch]);
+  }, [page, hasMore, loadingMore, user, filterType, debouncedSearch, entity]);
 
   const handleExport = async () => {
     setExporting(true);

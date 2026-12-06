@@ -22,7 +22,7 @@ const auditLogSchema = new mongoose.Schema({
   },
   entity: {
     type: String,
-    enum: ['loan', 'repayment', 'transaction', 'account', 'employee', 'company', 'user', 'settings'],
+    enum: ['loan', 'repayment', 'transaction', 'account', 'employee', 'company', 'subsidiary', 'user', 'settings'],
     required: true,
   },
   entityId: { type: mongoose.Schema.Types.ObjectId, default: null },

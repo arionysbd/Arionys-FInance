@@ -105,6 +105,28 @@ export const deleteEmployee = async (id) => {
   return data;
 };
 
+// --- Subsidiaries (group structure) API ---
+// Returns { parent: { name }, subsidiaries: [...], stats? }; stats only with { stats: 1 } for managers
+export const getSubsidiaries = async (params = {}) => {
+  const { data } = await api.get('/subsidiaries', { params });
+  return data;
+};
+
+export const createSubsidiary = async (payload) => {
+  const { data } = await api.post('/subsidiaries', payload);
+  return data;
+};
+
+export const updateSubsidiary = async (id, payload) => {
+  const { data } = await api.patch(`/subsidiaries/${id}`, payload);
+  return data;
+};
+
+export const deleteSubsidiary = async (id) => {
+  const { data } = await api.delete(`/subsidiaries/${id}`);
+  return data;
+};
+
 // --- Pending approvals count (sidebar badge), cached briefly so page changes don't refetch it ---
 let pendingCountCache = { value: 0, at: 0 };
 export const getPendingCount = async ({ force = false } = {}) => {

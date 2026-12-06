@@ -9,6 +9,7 @@ import { queueEmail } from '@/lib/mail';
 import { getAuthUser, unauthorized, forbidden } from '@/lib/auth';
 import { hasPermission, canPickTransactionAccount, isOwner } from '@/lib/permissions';
 import { typeLabel } from '@/lib/transactionTypes';
+import { resolveEntityScope, resolvePostingEntity, sameEntity } from '@/lib/entities';
 
 export async function GET(req) {
   try {
@@ -32,6 +33,11 @@ export async function GET(req) {
 
     let query = {};
     if (companyId) query.companyId = companyId;
+
+    // Entity scope: 'all' (consolidated), 'parent', or one subsidiary
+    const scope = await resolveEntityScope(searchParams.get('entity'), companyId);
+    if (scope.error) return NextResponse.json({ success: false, message: scope.error }, { status: scope.status });
+    Object.assign(query, scope.filter);
 
     // Support comma separated status: status=approved,rejected or status=all
     if (statusParam === 'all') {
@@ -105,8 +111,9 @@ export async function GET(req) {
     let queryChain = Transaction.find(query)
       .populate('createdBy', 'name')
       .populate('approvedBy', 'name')
-      .populate('account', 'bankName')
-      .populate('toAccount', 'bankName')
+      .populate('account', 'bankName subsidiaryId')
+      .populate('toAccount', 'bankName subsidiaryId')
+      .populate('subsidiaryId', 'name code')
       .sort({ date: -1 });
 
     if (!isAll) {
@@ -172,12 +179,25 @@ export async function POST(req) {
       return NextResponse.json({ success: false, message: 'Source and destination accounts must be different' }, { status: 400 });
     }
 
-    // Accounts must belong to the caller's company
+    // Entity the transaction is posted to (null = parent company); must be an active subsidiary of this company
+    const posting = await resolvePostingEntity(body.subsidiaryId, companyId);
+    if (posting.error) return NextResponse.json({ success: false, message: posting.error }, { status: posting.status });
+    const entityName = posting.subsidiary?.name || null;
+
+    // Accounts must belong to the caller's company. The (source) account must belong to the posting entity;
+    // a transfer's destination may be another entity's account (intercompany funding).
     const accountIds = isGeneral ? [] : type === 'transfer' ? [account, toAccount] : [account];
     if (accountIds.length) {
-      const ownedAccounts = await Account.countDocuments({ _id: { $in: accountIds }, companyId });
-      if (ownedAccounts !== accountIds.length) {
+      const ownedAccounts = await Account.find({ _id: { $in: accountIds }, companyId }).select('subsidiaryId').lean();
+      if (ownedAccounts.length !== accountIds.length) {
         return NextResponse.json({ success: false, message: 'Account not found.' }, { status: 404 });
+      }
+      const source = ownedAccounts.find(a => String(a._id) === String(account));
+      if (!sameEntity(source.subsidiaryId, posting.subsidiaryId)) {
+        return NextResponse.json({
+          success: false,
+          message: `The selected account does not belong to ${entityName || 'the parent company'}. Choose one of its accounts.`,
+        }, { status: 400 });
       }
     }
 
@@ -188,6 +208,7 @@ export async function POST(req) {
       performedBy,
       createdBy: userId,
       companyId,
+      subsidiaryId: posting.subsidiaryId,
       account,
       toAccount: type === 'transfer' ? toAccount : undefined,
       status: 'pending' // Force pending on creation
@@ -200,8 +221,8 @@ export async function POST(req) {
       action: 'created_transaction',
       entity: 'transaction',
       entityId: transaction._id,
-      entityLabel: `${typeLabel(type)} transaction of ${amount} created`,
-      newValue: { type, amount, status: 'pending' },
+      entityLabel: `${typeLabel(type)} transaction of ${amount} created${entityName ? ` for ${entityName}` : ''}`,
+      newValue: { type, amount, status: 'pending', subsidiaryId: posting.subsidiaryId },
       ipAddress: req.headers.get('x-forwarded-for') || req.ip || '',
       userAgent: req.headers.get('user-agent') || ''
     });
@@ -220,12 +241,13 @@ export async function POST(req) {
         queueEmail({
           to: recipient.email,
           subject: 'Action Required: New Transaction Pending Approval',
-          text: `A new ${typeLabel(type)} of BDT ${amount} was recorded by ${creator.name}. Description: ${description}`,
+          text: `A new ${typeLabel(type)} of BDT ${amount} was recorded by ${creator.name}${entityName ? ` for ${entityName}` : ''}. Description: ${description}`,
           html: `
             <div style="font-family: sans-serif; padding: 20px; border: 1px solid #eee; border-radius: 6px;">
               <h2 style="color: #2563eb;">New Transaction Recorded</h2>
               <p>A new transaction requires your approval:</p>
               <table style="width: 100%; border-collapse: collapse; margin-top: 20px;">
+                ${entityName ? `<tr><td style="padding: 8px; border-bottom: 1px solid #eee;"><strong>Entity:</strong></td><td style="padding: 8px; border-bottom: 1px solid #eee;">${entityName}</td></tr>` : ''}
                 <tr><td style="padding: 8px; border-bottom: 1px solid #eee;"><strong>Type:</strong></td><td style="padding: 8px; border-bottom: 1px solid #eee;">${typeLabel(type)}</td></tr>
                 <tr><td style="padding: 8px; border-bottom: 1px solid #eee;"><strong>Amount:</strong></td><td style="padding: 8px; border-bottom: 1px solid #eee;">BDT ${amount.toLocaleString()}</td></tr>
                 <tr><td style="padding: 8px; border-bottom: 1px solid #eee;"><strong>Performed By:</strong></td><td style="padding: 8px; border-bottom: 1px solid #eee;">${performedBy}</td></tr>

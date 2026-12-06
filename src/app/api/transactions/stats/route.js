@@ -4,6 +4,7 @@ import Transaction from '@/models/Transaction';
 import Account from '@/models/Account';
 import { getAuthUser, unauthorized, forbidden } from '@/lib/auth';
 import { hasPermission } from '@/lib/permissions';
+import { resolveEntityScope, getAccountBalances, PARENT_ENTITY, ALL_ENTITIES } from '@/lib/entities';
 
 export async function GET(req) {
   try {
@@ -18,37 +19,21 @@ export async function GET(req) {
       return NextResponse.json({ success: false, message: 'Company ID is required' }, { status: 400 });
     }
 
+    // Entity scope: 'all' (consolidated), 'parent', or one subsidiary
+    const scope = await resolveEntityScope(new URL(req.url).searchParams.get('entity'), companyId);
+    if (scope.error) return NextResponse.json({ success: false, message: scope.error }, { status: scope.status });
+
     // Totals and per-account balances are computed by the database instead of loading every transaction
-    const [typeTotals, accounts, movements] = await Promise.all([
+    const [typeTotals, accounts, balances] = await Promise.all([
       Transaction.aggregate([
-        { $match: { companyId, status: 'approved' } },
+        { $match: { companyId, status: 'approved', ...scope.filter } },
         { $group: { _id: '$type', amount: { $sum: '$amount' } } },
       ]),
-      Account.find({ companyId }).select('bankName').lean(),
-      Transaction.aggregate([
-        { $match: { companyId, status: 'approved' } },
-        {
-          $project: {
-            amount: 1,
-            entries: {
-              $switch: {
-                branches: [
-                  { case: { $in: ['$type', ['revenue', 'investment', 'loan_repayment']] }, then: [{ acc: '$account', sign: 1 }] },
-                  { case: { $in: ['$type', ['expense', 'loan_disbursement']] }, then: [{ acc: '$account', sign: -1 }] },
-                  { case: { $eq: ['$type', 'transfer'] }, then: [{ acc: '$account', sign: -1 }, { acc: '$toAccount', sign: 1 }] },
-                ],
-                default: [],
-              },
-            },
-          },
-        },
-        { $unwind: '$entries' },
-        { $group: { _id: '$entries.acc', balance: { $sum: { $multiply: ['$amount', '$entries.sign'] } } } },
-      ]),
+      Account.find({ companyId, ...scope.filter }).select('bankName').lean(),
+      getAccountBalances(companyId),
     ]);
 
     const byType = Object.fromEntries(typeTotals.map(t => [t._id, t.amount]));
-    const balances = Object.fromEntries(movements.map(m => [String(m._id), m.balance]));
 
     const stats = {
       totalInvestment: byType.investment || 0,
@@ -63,13 +48,16 @@ export async function GET(req) {
     // netBalance = sum of every account's running balance
     stats.netBalance = stats.accountBalances.reduce((sum, acc) => sum + acc.balance, 0);
 
-    // Fetch total outstanding loans
-    const EmployeeLoan = (await import('@/models/EmployeeLoan')).default;
-    const [outstanding] = await EmployeeLoan.aggregate([
-      { $match: { companyId, status: { $in: ['active', 'partially_repaid', 'overdue'] } } },
-      { $group: { _id: null, total: { $sum: '$outstandingAmount' } } },
-    ]);
-    stats.totalOutstandingLoans = outstanding?.total || 0;
+    // Employee loans are issued by the parent company, so they appear in the consolidated and parent views only
+    stats.totalOutstandingLoans = 0;
+    if (scope.scope === ALL_ENTITIES || scope.scope === PARENT_ENTITY) {
+      const EmployeeLoan = (await import('@/models/EmployeeLoan')).default;
+      const [outstanding] = await EmployeeLoan.aggregate([
+        { $match: { companyId, status: { $in: ['active', 'partially_repaid', 'overdue'] } } },
+        { $group: { _id: null, total: { $sum: '$outstandingAmount' } } },
+      ]);
+      stats.totalOutstandingLoans = outstanding?.total || 0;
+    }
 
     return NextResponse.json({ success: true, data: stats });
   } catch (error) {

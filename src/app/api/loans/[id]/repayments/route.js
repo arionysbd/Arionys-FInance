@@ -97,6 +97,8 @@ export async function POST(req, { params }) {
     const repaymentTx = await Transaction.create([{
         type: 'loan_repayment',
         account: receivedIntoAccount,
+        // Booked to the entity that owns the receiving account
+        subsidiaryId: account.subsidiaryId || null,
         amount: Number(amount),
         currency: loan.currency || 'BDT',
         description: `Loan repayment received — ${loan.employeeName}${reference ? ` (Ref: ${reference})` : ''}`,

@@ -17,6 +17,12 @@ const accountSchema = new mongoose.Schema({
     ref: 'Company',
     required: false,
   },
+  // Entity that owns the account: a subsidiary, or null for the parent company
+  subsidiaryId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Subsidiary',
+    default: null,
+  },
 
   // --- New fields ---
   accountType: {
@@ -35,6 +41,7 @@ const accountSchema = new mongoose.Schema({
 });
 
 accountSchema.index({ companyId: 1, createdAt: -1 });
+accountSchema.index({ companyId: 1, subsidiaryId: 1 });
 
 delete mongoose.models.Account;
 export default mongoose.models.Account || mongoose.model('Account', accountSchema);

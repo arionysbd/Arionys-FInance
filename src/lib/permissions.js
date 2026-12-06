@@ -17,6 +17,7 @@ export const PERMISSIONS = [
   { key: 'loan_request',       label: 'Request Loan',        href: '/loans/request',           group: 'Finance',      description: 'Request a loan for themselves' },
   { key: 'reports',            label: 'Financial Reports',   href: '/reports',                 group: 'Finance',      description: 'Inflow, outflow and investment reports' },
   { key: 'employees',          label: 'Employees',           href: '/employees',               group: 'Organization', description: 'View the employee directory and profiles' },
+  { key: 'subsidiaries',       label: 'Subsidiaries',        href: '/subsidiaries',            group: 'Organization', description: 'Create and manage subsidiary companies and see each entity\'s figures' },
   { key: 'business_admin',     label: 'Business Admin',      href: '/business-administration', group: 'Organization', description: 'Edit company details and settings' },
   { key: 'audit_log',          label: 'Audit Log',           href: '/audit-log',               group: 'Organization', description: 'View the history of all actions' },
   { key: 'manage_employees',   label: 'Manage Employees',    href: null,                       group: 'Organization', description: 'Add, edit and delete employees, and see their page access (needs Employees)' },
@@ -48,8 +49,8 @@ export const EXCLUSIVE_PERMISSION_GROUPS = [['dashboard', 'personal_dashboard']]
 
 // Access for accounts created before route-based access existed, derived from their old role
 const LEGACY_ROLE_PERMISSIONS = {
-  ceo: ['dashboard', 'create_transaction', 'transaction_full', 'pending_approvals', 'transactions', 'accounts', 'loans', 'loan_request', 'reports', 'employees', 'manage_employees'],
-  cfo: ['dashboard', 'create_transaction', 'transaction_full', 'pending_approvals', 'transactions', 'accounts', 'loans', 'loan_request', 'reports', 'employees', 'manage_employees'],
+  ceo: ['dashboard', 'create_transaction', 'transaction_full', 'pending_approvals', 'transactions', 'accounts', 'loans', 'loan_request', 'reports', 'employees', 'manage_employees', 'subsidiaries'],
+  cfo: ['dashboard', 'create_transaction', 'transaction_full', 'pending_approvals', 'transactions', 'accounts', 'loans', 'loan_request', 'reports', 'employees', 'manage_employees', 'subsidiaries'],
   csuit: ['dashboard', 'create_transaction', 'transaction_full', 'transactions', 'accounts', 'loans', 'loan_request', 'reports'],
   accountant: ['dashboard', 'create_transaction', 'transaction_full', 'transactions', 'accounts', 'loans', 'loan_request'],
   viewer: ['personal_dashboard', 'loan_request'],

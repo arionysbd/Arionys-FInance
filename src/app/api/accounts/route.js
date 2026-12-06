@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/db';
 import Account from '@/models/Account';
-import Transaction from '@/models/Transaction';
 import { getAuthUser, unauthorized, forbidden } from '@/lib/auth';
 import { hasPermission } from '@/lib/permissions';
+import { resolveEntityScope, resolvePostingEntity, getAccountBalances } from '@/lib/entities';
 
 export async function GET(req) {
   try {
@@ -18,31 +18,15 @@ export async function GET(req) {
       return NextResponse.json({ success: false, message: 'Company ID is required' }, { status: 400 });
     }
 
+    // Entity scope: 'all' (every entity's accounts), 'parent', or one subsidiary
+    const scope = await resolveEntityScope(new URL(req.url).searchParams.get('entity'), companyId);
+    if (scope.error) return NextResponse.json({ success: false, message: scope.error }, { status: scope.status });
+
     // Accounts and their current balances (from approved transactions, same rules as the dashboard), fetched together
-    const [accounts, movements] = await Promise.all([
-      Account.find({ companyId }).populate('createdBy', 'name').sort({ createdAt: -1 }).lean(),
-      Transaction.aggregate([
-      { $match: { companyId, status: 'approved' } },
-      {
-        $project: {
-          amount: 1,
-          entries: {
-            $switch: {
-              branches: [
-                { case: { $in: ['$type', ['revenue', 'investment', 'loan_repayment']] }, then: [{ acc: '$account', sign: 1 }] },
-                { case: { $in: ['$type', ['expense', 'loan_disbursement']] }, then: [{ acc: '$account', sign: -1 }] },
-                { case: { $eq: ['$type', 'transfer'] }, then: [{ acc: '$account', sign: -1 }, { acc: '$toAccount', sign: 1 }] },
-              ],
-              default: [],
-            },
-          },
-        },
-      },
-      { $unwind: '$entries' },
-      { $group: { _id: '$entries.acc', balance: { $sum: { $multiply: ['$amount', '$entries.sign'] } } } },
-      ]),
+    const [accounts, balances] = await Promise.all([
+      Account.find({ companyId, ...scope.filter }).populate('createdBy', 'name').sort({ createdAt: -1 }).lean(),
+      getAccountBalances(companyId),
     ]);
-    const balances = Object.fromEntries(movements.map(m => [String(m._id), m.balance]));
     const data = accounts.map(acc => ({ ...acc, balance: balances[String(acc._id)] || 0 }));
 
     return NextResponse.json({ success: true, data });
@@ -68,7 +52,12 @@ export async function POST(req) {
       return NextResponse.json({ success: false, message: 'Company ID is required' }, { status: 400 });
     }
 
+    // The entity that owns the account (null = parent company)
+    const owner = await resolvePostingEntity(body.subsidiaryId, companyId);
+    if (owner.error) return NextResponse.json({ success: false, message: owner.error }, { status: owner.status });
+
     const account = await Account.create({
+      subsidiaryId: owner.subsidiaryId,
       accountNo,
       acName,
       bankName,
